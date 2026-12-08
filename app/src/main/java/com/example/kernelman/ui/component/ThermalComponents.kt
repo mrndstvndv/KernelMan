@@ -20,6 +20,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -638,6 +639,45 @@ fun ThermalSensorRow(
           useFahrenheit = useFahrenheit,
         )
       }
+    }
+  }
+}
+
+@Composable
+fun OverlayControlCard(
+  isRunning: Boolean,
+  onToggle: (Boolean) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Card(modifier = modifier.fillMaxWidth()) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(
+        modifier = Modifier.weight(1f).padding(end = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+      ) {
+        Text(
+          text = "Floating Overlay",
+          style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+          text =
+            if (isRunning) {
+              "Active over other apps • Drag pill to move"
+            } else {
+              "Show compact live temps over other apps"
+            },
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      Switch(
+        checked = isRunning,
+        onCheckedChange = onToggle,
+      )
     }
   }
 }
