@@ -20,6 +20,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -48,6 +49,9 @@ import com.example.kernelman.thermal.CpuClusterStat
 import com.example.kernelman.thermal.GpuLiveStat
 import com.example.kernelman.thermal.MemoryLiveStat
 import com.example.kernelman.thermal.DefaultOverlayItems
+import com.example.kernelman.thermal.DefaultOverlayTextSizeSp
+import com.example.kernelman.thermal.MaxOverlayTextSizeSp
+import com.example.kernelman.thermal.MinOverlayTextSizeSp
 import com.example.kernelman.thermal.OverlayMetricItem
 import com.example.kernelman.thermal.ThermalCategory
 import com.example.kernelman.thermal.ThermalClassifier
@@ -57,6 +61,7 @@ import com.example.kernelman.thermal.ThermalSummaryItem
 import com.example.kernelman.thermal.ZramLiveStat
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
@@ -652,8 +657,10 @@ fun ThermalSensorRow(
 fun OverlayControlCard(
   isRunning: Boolean,
   selectedItems: List<OverlayMetricItem>,
+  textSizeSp: Float,
   onToggle: (Boolean) -> Unit,
   onToggleItem: (OverlayMetricItem) -> Unit,
+  onTextSizeChanged: (Float) -> Unit,
   onResetItems: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -700,7 +707,7 @@ fun OverlayControlCard(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          text = "Customize items (${selectedItems.size} selected)",
+          text = "Customize (${selectedItems.size} items • ${textSizeSp.roundToInt()} sp)",
           style = MaterialTheme.typography.labelLarge,
           color = MaterialTheme.colorScheme.primary,
           modifier =
@@ -708,7 +715,7 @@ fun OverlayControlCard(
               .clickable { customizeExpanded = !customizeExpanded }
               .padding(vertical = 4.dp),
         )
-        if (customizeExpanded && selectedItems != DefaultOverlayItems) {
+        if (customizeExpanded && (selectedItems != DefaultOverlayItems || textSizeSp != DefaultOverlayTextSizeSp)) {
           TextButton(onClick = onResetItems) {
             Text(text = "Reset")
           }
@@ -716,16 +723,37 @@ fun OverlayControlCard(
       }
 
       AnimatedVisibility(visible = customizeExpanded) {
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          OverlayMetricItem.entries.forEach { item ->
-            val selected = item in selectedItems
-            FilterChip(
-              selected = selected,
-              onClick = { onToggleItem(item) },
-              label = { Text(text = item.displayLabel) },
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            OverlayMetricItem.entries.forEach { item ->
+              val selected = item in selectedItems
+              FilterChip(
+                selected = selected,
+                onClick = { onToggleItem(item) },
+                label = { Text(text = item.displayLabel) },
+              )
+            }
+          }
+
+          Column {
+            Text(
+              text = "Text size: ${textSizeSp.roundToInt()} sp",
+              style = MaterialTheme.typography.labelMedium.tabular(),
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Slider(
+              value = textSizeSp,
+              onValueChange = { raw ->
+                val snapped = raw.roundToInt().toFloat()
+                if (snapped != textSizeSp) {
+                  onTextSizeChanged(snapped)
+                }
+              },
+              valueRange = MinOverlayTextSizeSp..MaxOverlayTextSizeSp,
+              steps = (MaxOverlayTextSizeSp - MinOverlayTextSizeSp).toInt() - 1,
             )
           }
         }

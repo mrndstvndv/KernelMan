@@ -254,5 +254,12 @@ class ThermalClassifierTest {
       listOf(OverlayMetricItem.CPU_TEMP, OverlayMetricItem.RAM_USAGE),
       decodeOverlayItems("CPU_TEMP, BOGUS, RAM_USAGE"),
     )
+
+    val defaults = OverlayPreferences()
+    assertEquals(DefaultOverlayItems, defaults.selectedItems)
+    assertEquals(DefaultOverlayTextSizeSp, defaults.textSizeSp, 0.01f)
+    assertEquals(MinOverlayTextSizeSp, clampOverlayTextSizeSp(2f), 0.01f)
+    assertEquals(MaxOverlayTextSizeSp, clampOverlayTextSizeSp(40f), 0.01f)
+    assertEquals(14f, clampOverlayTextSizeSp(14f), 0.01f)
   }
 }

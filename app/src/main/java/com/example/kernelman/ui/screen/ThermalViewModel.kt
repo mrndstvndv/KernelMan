@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.kernelman.thermal.CpuStatCounters
 import com.example.kernelman.thermal.DefaultOverlayItems
+import com.example.kernelman.thermal.DefaultOverlayTextSizeSp
 import com.example.kernelman.thermal.OverlayMetricItem
 import com.example.kernelman.thermal.OverlayPreferencesRepository
 import com.example.kernelman.thermal.ThermalApi
@@ -83,6 +84,7 @@ data class ThermalUiState(
   val selectedCategory: ThermalCategory? = null,
   val searchQuery: String = "",
   val overlayItems: List<OverlayMetricItem> = DefaultOverlayItems,
+  val overlayTextSizeSp: Float = DefaultOverlayTextSizeSp,
   val errorMessage: String? = null,
 ) {
   val filteredSensors: List<ThermalSensor>
@@ -112,8 +114,13 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
 
   init {
     viewModelScope.launch {
-      overlayPrefsRepository.selectedItems.collect { items ->
-        mutableUiState.update { it.copy(overlayItems = items) }
+      overlayPrefsRepository.preferences.collect { prefs ->
+        mutableUiState.update {
+          it.copy(
+            overlayItems = prefs.selectedItems,
+            overlayTextSizeSp = prefs.textSizeSp,
+          )
+        }
       }
     }
   }
@@ -121,6 +128,12 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
   fun toggleOverlayItem(item: OverlayMetricItem) {
     viewModelScope.launch {
       overlayPrefsRepository.toggleItem(item)
+    }
+  }
+
+  fun setOverlayTextSizeSp(sizeSp: Float) {
+    viewModelScope.launch {
+      overlayPrefsRepository.setTextSizeSp(sizeSp)
     }
   }
 

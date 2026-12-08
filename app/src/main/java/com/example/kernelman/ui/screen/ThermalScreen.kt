@@ -225,6 +225,7 @@ fun ThermalScreen(
     onSelectCategory = viewModel::selectCategory,
     onSearchQueryChanged = viewModel::setSearchQuery,
     onToggleOverlayItem = viewModel::toggleOverlayItem,
+    onOverlayTextSizeChanged = viewModel::setOverlayTextSizeSp,
     onResetOverlayItems = viewModel::resetOverlayItems,
     onRetry = viewModel::retry,
     modifier = modifier,
@@ -245,6 +246,7 @@ internal fun ThermalScreen(
   onSelectCategory: (ThermalCategory?) -> Unit,
   onSearchQueryChanged: (String) -> Unit,
   onToggleOverlayItem: (OverlayMetricItem) -> Unit,
+  onOverlayTextSizeChanged: (Float) -> Unit,
   onResetOverlayItems: () -> Unit,
   onRetry: () -> Unit,
   modifier: Modifier = Modifier,
@@ -321,8 +323,10 @@ internal fun ThermalScreen(
           OverlayControlCard(
             isRunning = isOverlayRunning,
             selectedItems = state.overlayItems,
+            textSizeSp = state.overlayTextSizeSp,
             onToggle = onToggleOverlay,
             onToggleItem = onToggleOverlayItem,
+            onTextSizeChanged = onOverlayTextSizeChanged,
             onResetItems = onResetOverlayItems,
           )
         }

@@ -19,11 +19,13 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,11 +33,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationCompat
@@ -173,8 +183,12 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
     windowManager.addView(floatingView, overlayLayoutParams)
 
     serviceScope.launch {
-      OverlayPreferencesRepository(applicationContext).selectedItems.collect { items ->
-        overlayState.value = overlayState.value.copy(selectedItems = items)
+      OverlayPreferencesRepository(applicationContext).preferences.collect { prefs ->
+        overlayState.value =
+          overlayState.value.copy(
+            selectedItems = prefs.selectedItems,
+            textSizeSp = prefs.textSizeSp,
+          )
       }
     }
 
@@ -378,17 +392,27 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
   }
 }
 
+private enum class OverlayIconType {
+  CPU,
+  GPU,
+  RAM,
+  BATTERY,
+  BOARD,
+  POWER,
+}
+
 private data class OverlayUiState(
   val snapshot: ThermalSnapshot? = null,
   val cpuUsagePercent: Float? = null,
   val selectedItems: List<OverlayMetricItem> = DefaultOverlayItems,
+  val textSizeSp: Float = DefaultOverlayTextSizeSp,
   val useFahrenheit: Boolean = false,
   val intervalMs: Long = 1_000L,
   val errorSummary: String? = null,
 )
 
 private data class ResolvedOverlayEntry(
-  val label: String,
+  val icon: OverlayIconType,
   val value: String,
   val color: Color,
 )
@@ -398,6 +422,13 @@ private fun ThermalOverlayPill(
   state: OverlayUiState,
   modifier: Modifier = Modifier,
 ) {
+  val textSizeSp = state.textSizeSp
+  val iconSize = (textSizeSp + 1f).dp
+  val itemGap = (textSizeSp * 0.55f).coerceAtLeast(5f).dp
+  val rowGap = (textSizeSp * 0.25f).coerceAtLeast(2f).dp
+  val hPad = (textSizeSp * 0.8f).coerceAtLeast(8f).dp
+  val vPad = (textSizeSp * 0.45f).coerceAtLeast(4f).dp
+
   Surface(
     modifier = modifier,
     shape = RoundedCornerShape(10.dp),
@@ -408,8 +439,8 @@ private fun ThermalOverlayPill(
     if (snapshot == null) {
       Text(
         text = state.errorSummary ?: "Reading temps…",
-        style = overlayTextStyle(),
-        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        style = overlayTextStyle(textSizeSp),
+        modifier = Modifier.padding(horizontal = hPad, vertical = vPad),
       )
       return@Surface
     }
@@ -417,25 +448,27 @@ private fun ThermalOverlayPill(
     val entries = resolveOverlayEntries(snapshot, state)
 
     Column(
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-      verticalArrangement = Arrangement.spacedBy(2.dp),
+      modifier = Modifier.padding(horizontal = hPad, vertical = vPad),
+      verticalArrangement = Arrangement.spacedBy(rowGap),
     ) {
       if (entries.isEmpty()) {
         Text(
           text = state.errorSummary ?: "No active sensors",
-          style = overlayTextStyle(),
+          style = overlayTextStyle(textSizeSp),
         )
       } else {
         entries.chunked(3).forEach { rowEntries ->
           Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(itemGap),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             rowEntries.forEach { entry ->
               OverlayMetric(
-                label = entry.label,
+                icon = entry.icon,
+                iconSize = iconSize,
                 value = entry.value,
                 color = entry.color,
+                textSizeSp = textSizeSp,
               )
             }
           }
@@ -455,35 +488,35 @@ private fun resolveOverlayEntries(
       OverlayMetricItem.CPU_TEMP ->
         snapshot.summary.cpu?.let {
           ResolvedOverlayEntry(
-            label = item.shortLabel,
-            value = ThermalClassifier.formatTemperature(it.celsius, state.useFahrenheit),
+            icon = OverlayIconType.CPU,
+            value = formatCompactTemperature(it.celsius, state.useFahrenheit),
             color = overlaySeverityColor(it.celsius, ThermalCategory.CPU),
           )
         }
       OverlayMetricItem.CPU_LOAD ->
         state.cpuUsagePercent?.let { usage ->
           ResolvedOverlayEntry(
-            label = item.shortLabel,
+            icon = OverlayIconType.CPU,
             value = String.format(Locale.US, "%.0f%%", usage),
             color = Color.White,
           )
         } ?: ResolvedOverlayEntry(
-          label = item.shortLabel,
+          icon = OverlayIconType.CPU,
           value = "—",
           color = Color(0xFFB0BEC5),
         )
       OverlayMetricItem.GPU_TEMP ->
         snapshot.summary.gpu?.let {
           ResolvedOverlayEntry(
-            label = item.shortLabel,
-            value = ThermalClassifier.formatTemperature(it.celsius, state.useFahrenheit),
+            icon = OverlayIconType.GPU,
+            value = formatCompactTemperature(it.celsius, state.useFahrenheit),
             color = overlaySeverityColor(it.celsius, ThermalCategory.GPU),
           )
         }
       OverlayMetricItem.GPU_LOAD ->
         snapshot.gpu?.busyPercent?.let { busy ->
           ResolvedOverlayEntry(
-            label = item.shortLabel,
+            icon = OverlayIconType.GPU,
             value = String.format(Locale.US, "%.0f%%", busy),
             color = Color.White,
           )
@@ -491,15 +524,15 @@ private fun resolveOverlayEntries(
       OverlayMetricItem.GPU_CLOCK ->
         snapshot.gpu?.curFreqMhz?.let { mhz ->
           ResolvedOverlayEntry(
-            label = item.shortLabel,
-            value = String.format(Locale.US, "%.0f MHz", mhz),
+            icon = OverlayIconType.GPU,
+            value = String.format(Locale.US, "%.0fMHz", mhz),
             color = Color.White,
           )
         }
       OverlayMetricItem.RAM_USAGE ->
         snapshot.memory?.usedPercent?.let { usedPct ->
           ResolvedOverlayEntry(
-            label = item.shortLabel,
+            icon = OverlayIconType.RAM,
             value = String.format(Locale.US, "%.0f%%", usedPct),
             color = Color.White,
           )
@@ -507,16 +540,16 @@ private fun resolveOverlayEntries(
       OverlayMetricItem.BATTERY_TEMP ->
         batTemp?.let {
           ResolvedOverlayEntry(
-            label = item.shortLabel,
-            value = ThermalClassifier.formatTemperature(it, state.useFahrenheit),
+            icon = OverlayIconType.BATTERY,
+            value = formatCompactTemperature(it, state.useFahrenheit),
             color = overlaySeverityColor(it, ThermalCategory.BATTERY),
           )
         }
       OverlayMetricItem.BOARD_TEMP ->
         snapshot.summary.skinBoard?.let {
           ResolvedOverlayEntry(
-            label = item.shortLabel,
-            value = ThermalClassifier.formatTemperature(it.celsius, state.useFahrenheit),
+            icon = OverlayIconType.BOARD,
+            value = formatCompactTemperature(it.celsius, state.useFahrenheit),
             color = overlaySeverityColor(it.celsius, ThermalCategory.SKIN_BOARD),
           )
         }
@@ -524,7 +557,7 @@ private fun resolveOverlayEntries(
         snapshot.battery?.powerWatts?.let { w ->
           val sign = if (w > 0.05) "+" else if (w < -0.05) "-" else ""
           ResolvedOverlayEntry(
-            label = "",
+            icon = OverlayIconType.POWER,
             value = String.format(Locale.US, "%s%.1fW", sign, abs(w)),
             color = Color(0xFFB0BEC5),
           )
@@ -532,7 +565,7 @@ private fun resolveOverlayEntries(
       OverlayMetricItem.BATTERY_PERCENT ->
         snapshot.battery?.capacityPercent?.let { pct ->
           ResolvedOverlayEntry(
-            label = item.shortLabel,
+            icon = OverlayIconType.BATTERY,
             value = "$pct%",
             color = Color.White,
           )
@@ -543,31 +576,167 @@ private fun resolveOverlayEntries(
 
 @Composable
 private fun OverlayMetric(
-  label: String,
+  icon: OverlayIconType,
+  iconSize: Dp,
   value: String,
   color: Color,
+  textSizeSp: Float,
 ) {
   Row(
     horizontalArrangement = Arrangement.spacedBy(3.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    if (label.isNotEmpty()) {
-      Text(
-        text = label,
-        style = overlayTextStyle().copy(color = Color(0xFFB0BEC5), fontWeight = FontWeight.Medium),
-      )
-    }
+    OverlayMetricIcon(
+      type = icon,
+      tint = Color(0xFFB0BEC5),
+      size = iconSize,
+    )
     Text(
       text = value,
-      style = overlayTextStyle().copy(color = color, fontWeight = FontWeight.SemiBold),
+      style = overlayTextStyle(textSizeSp).copy(color = color, fontWeight = FontWeight.SemiBold),
     )
   }
 }
 
-private fun overlayTextStyle(): TextStyle =
+@Composable
+private fun OverlayMetricIcon(
+  type: OverlayIconType,
+  tint: Color,
+  size: Dp,
+) {
+  Canvas(modifier = Modifier.size(size)) {
+    val w = this.size.width
+    val h = this.size.height
+    val stroke = (w * 0.11f).coerceAtLeast(1.2f)
+    val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+    when (type) {
+      OverlayIconType.CPU -> {
+        val pad = w * 0.22f
+        val body = w - pad * 2f
+        drawRoundRect(
+          color = tint,
+          topLeft = Offset(pad, pad),
+          size = Size(body, body),
+          cornerRadius = CornerRadius(w * 0.1f, w * 0.1f),
+          style = style,
+        )
+        val p1 = w * 0.37f
+        val p2 = w * 0.63f
+        listOf(p1, p2).forEach { pos ->
+          drawLine(tint, Offset(pos, w * 0.06f), Offset(pos, pad), strokeWidth = stroke, cap = StrokeCap.Round)
+          drawLine(tint, Offset(pos, w - pad), Offset(pos, w * 0.94f), strokeWidth = stroke, cap = StrokeCap.Round)
+          drawLine(tint, Offset(w * 0.06f, pos), Offset(pad, pos), strokeWidth = stroke, cap = StrokeCap.Round)
+          drawLine(tint, Offset(w - pad, pos), Offset(w * 0.94f, pos), strokeWidth = stroke, cap = StrokeCap.Round)
+        }
+      }
+      OverlayIconType.GPU -> {
+        drawRoundRect(
+          color = tint,
+          topLeft = Offset(w * 0.08f, h * 0.22f),
+          size = Size(w * 0.84f, h * 0.54f),
+          cornerRadius = CornerRadius(w * 0.1f, w * 0.1f),
+          style = style,
+        )
+        drawCircle(
+          color = tint,
+          radius = w * 0.14f,
+          center = Offset(w * 0.4f, h * 0.49f),
+          style = style,
+        )
+        drawLine(
+          color = tint,
+          start = Offset(w * 0.68f, h * 0.36f),
+          end = Offset(w * 0.68f, h * 0.62f),
+          strokeWidth = stroke,
+          cap = StrokeCap.Round,
+        )
+      }
+      OverlayIconType.RAM -> {
+        drawRoundRect(
+          color = tint,
+          topLeft = Offset(w * 0.08f, h * 0.24f),
+          size = Size(w * 0.84f, h * 0.44f),
+          cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
+          style = style,
+        )
+        listOf(0.24f, 0.42f, 0.58f, 0.76f).forEach { xFrac ->
+          drawLine(
+            color = tint,
+            start = Offset(w * xFrac, h * 0.68f),
+            end = Offset(w * xFrac, h * 0.86f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+          )
+        }
+      }
+      OverlayIconType.BATTERY -> {
+        drawRoundRect(
+          color = tint,
+          topLeft = Offset(w * 0.08f, h * 0.26f),
+          size = Size(w * 0.74f, h * 0.48f),
+          cornerRadius = CornerRadius(w * 0.1f, w * 0.1f),
+          style = style,
+        )
+        drawLine(
+          color = tint,
+          start = Offset(w * 0.9f, h * 0.39f),
+          end = Offset(w * 0.9f, h * 0.61f),
+          strokeWidth = stroke * 1.15f,
+          cap = StrokeCap.Round,
+        )
+        drawRect(
+          color = tint,
+          topLeft = Offset(w * 0.22f, h * 0.39f),
+          size = Size(w * 0.34f, h * 0.22f),
+        )
+      }
+      OverlayIconType.BOARD -> {
+        drawRoundRect(
+          color = tint,
+          topLeft = Offset(w * 0.24f, h * 0.08f),
+          size = Size(w * 0.52f, h * 0.84f),
+          cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
+          style = style,
+        )
+        drawLine(
+          color = tint,
+          start = Offset(w * 0.4f, h * 0.76f),
+          end = Offset(w * 0.6f, h * 0.76f),
+          strokeWidth = stroke,
+          cap = StrokeCap.Round,
+        )
+      }
+      OverlayIconType.POWER -> {
+        val bolt =
+          Path().apply {
+            moveTo(w * 0.58f, h * 0.08f)
+            lineTo(w * 0.24f, h * 0.54f)
+            lineTo(w * 0.50f, h * 0.54f)
+            lineTo(w * 0.42f, h * 0.92f)
+            lineTo(w * 0.76f, h * 0.46f)
+            lineTo(w * 0.50f, h * 0.46f)
+            close()
+          }
+        drawPath(path = bolt, color = tint)
+      }
+    }
+  }
+}
+
+private fun formatCompactTemperature(
+  celsius: Double,
+  useFahrenheit: Boolean,
+): String {
+  val value = if (useFahrenheit) (celsius * 9.0 / 5.0) + 32.0 else celsius
+  val unit = if (useFahrenheit) "°F" else "°C"
+  return String.format(Locale.US, "%.1f%s", value, unit)
+}
+
+private fun overlayTextStyle(textSizeSp: Float): TextStyle =
   TextStyle(
-    fontSize = 11.sp,
-    lineHeight = 14.sp,
+    fontSize = textSizeSp.sp,
+    lineHeight = (textSizeSp + 3f).sp,
     color = Color.White,
     fontFeatureSettings = "tnum",
   )
