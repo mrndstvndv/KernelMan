@@ -17,11 +17,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +47,8 @@ import com.example.kernelman.thermal.CoolingState
 import com.example.kernelman.thermal.CpuClusterStat
 import com.example.kernelman.thermal.GpuLiveStat
 import com.example.kernelman.thermal.MemoryLiveStat
+import com.example.kernelman.thermal.DefaultOverlayItems
+import com.example.kernelman.thermal.OverlayMetricItem
 import com.example.kernelman.thermal.ThermalCategory
 import com.example.kernelman.thermal.ThermalClassifier
 import com.example.kernelman.thermal.ThermalSensor
@@ -643,41 +647,89 @@ fun ThermalSensorRow(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OverlayControlCard(
   isRunning: Boolean,
+  selectedItems: List<OverlayMetricItem>,
   onToggle: (Boolean) -> Unit,
+  onToggleItem: (OverlayMetricItem) -> Unit,
+  onResetItems: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  var customizeExpanded by remember { mutableStateOf(false) }
+
   Card(modifier = modifier.fillMaxWidth()) {
-    Row(
+    Column(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      Column(
-        modifier = Modifier.weight(1f).padding(end = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(
-          text = "Floating Overlay",
-          style = MaterialTheme.typography.titleMedium,
-        )
-        Text(
-          text =
-            if (isRunning) {
-              "Active over other apps • Drag pill to move"
-            } else {
-              "Show compact live temps over other apps"
-            },
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Column(
+          modifier = Modifier.weight(1f).padding(end = 12.dp),
+          verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+          Text(
+            text = "Floating Overlay",
+            style = MaterialTheme.typography.titleMedium,
+          )
+          Text(
+            text =
+              if (isRunning) {
+                "Active over other apps • Drag pill to move"
+              } else {
+                "Show compact live stats over other apps"
+              },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Switch(
+          checked = isRunning,
+          onCheckedChange = onToggle,
         )
       }
-      Switch(
-        checked = isRunning,
-        onCheckedChange = onToggle,
-      )
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "Customize items (${selectedItems.size} selected)",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.primary,
+          modifier =
+            Modifier
+              .clickable { customizeExpanded = !customizeExpanded }
+              .padding(vertical = 4.dp),
+        )
+        if (customizeExpanded && selectedItems != DefaultOverlayItems) {
+          TextButton(onClick = onResetItems) {
+            Text(text = "Reset")
+          }
+        }
+      }
+
+      AnimatedVisibility(visible = customizeExpanded) {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          OverlayMetricItem.entries.forEach { item ->
+            val selected = item in selectedItems
+            FilterChip(
+              selected = selected,
+              onClick = { onToggleItem(item) },
+              label = { Text(text = item.displayLabel) },
+            )
+          }
+        }
+      }
     }
   }
 }

@@ -233,4 +233,26 @@ class ThermalClassifierTest {
     assertTrue(ThermalClassifier.isInactiveReading(150.0, 150_000L, false))
     assertFalse(ThermalClassifier.isInactiveReading(38.5, 38_500L, false))
   }
+
+  @Test
+  fun `overlay preferences encode and decode handles defaults, unknowns, and round trip`() {
+    assertEquals(DefaultOverlayItems, decodeOverlayItems(null))
+    assertEquals(DefaultOverlayItems, decodeOverlayItems("   "))
+    assertEquals(DefaultOverlayItems, decodeOverlayItems("UNKNOWN_1,UNKNOWN_2"))
+
+    val custom =
+      listOf(
+        OverlayMetricItem.CPU_LOAD,
+        OverlayMetricItem.GPU_CLOCK,
+        OverlayMetricItem.RAM_USAGE,
+        OverlayMetricItem.BATTERY_PERCENT,
+      )
+    val encoded = encodeOverlayItems(custom + OverlayMetricItem.CPU_LOAD)
+    assertEquals("CPU_LOAD,GPU_CLOCK,RAM_USAGE,BATTERY_PERCENT", encoded)
+    assertEquals(custom, decodeOverlayItems(encoded))
+    assertEquals(
+      listOf(OverlayMetricItem.CPU_TEMP, OverlayMetricItem.RAM_USAGE),
+      decodeOverlayItems("CPU_TEMP, BOGUS, RAM_USAGE"),
+    )
+  }
 }

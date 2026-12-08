@@ -53,6 +53,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.kernelman.thermal.OverlayMetricItem
 import com.example.kernelman.thermal.ThermalCategory
 import com.example.kernelman.thermal.ThermalClassifier
 import com.example.kernelman.thermal.ThermalOverlayService
@@ -223,6 +224,8 @@ fun ThermalScreen(
     onShowInactiveAndRawChanged = viewModel::setShowInactiveAndRaw,
     onSelectCategory = viewModel::selectCategory,
     onSearchQueryChanged = viewModel::setSearchQuery,
+    onToggleOverlayItem = viewModel::toggleOverlayItem,
+    onResetOverlayItems = viewModel::resetOverlayItems,
     onRetry = viewModel::retry,
     modifier = modifier,
   )
@@ -241,6 +244,8 @@ internal fun ThermalScreen(
   onShowInactiveAndRawChanged: (Boolean) -> Unit,
   onSelectCategory: (ThermalCategory?) -> Unit,
   onSearchQueryChanged: (String) -> Unit,
+  onToggleOverlayItem: (OverlayMetricItem) -> Unit,
+  onResetOverlayItems: () -> Unit,
   onRetry: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -315,7 +320,10 @@ internal fun ThermalScreen(
         item {
           OverlayControlCard(
             isRunning = isOverlayRunning,
+            selectedItems = state.overlayItems,
             onToggle = onToggleOverlay,
+            onToggleItem = onToggleOverlayItem,
+            onResetItems = onResetOverlayItems,
           )
         }
 

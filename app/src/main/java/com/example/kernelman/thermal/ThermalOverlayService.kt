@@ -86,6 +86,7 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
 
   private val overlayState = MutableStateFlow(OverlayUiState())
   private var screenInteractive = true
+  private var previousCpuCounters: CpuStatCounters? = null
 
   private val screenReceiver =
     object : BroadcastReceiver() {
@@ -171,6 +172,12 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
 
     windowManager.addView(floatingView, overlayLayoutParams)
 
+    serviceScope.launch {
+      OverlayPreferencesRepository(applicationContext).selectedItems.collect { items ->
+        overlayState.value = overlayState.value.copy(selectedItems = items)
+      }
+    }
+
     val screenFilter =
       IntentFilter().apply {
         addAction(Intent.ACTION_SCREEN_OFF)
@@ -226,9 +233,16 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
         while (isActive && screenInteractive) {
           try {
             val snapshot = ThermalApi.readSnapshot()
+            val cpuUsagePercent =
+              ThermalClassifier.computeCpuUsagePercent(
+                previous = previousCpuCounters,
+                current = snapshot.cpuTotalCounters,
+              )
+            previousCpuCounters = snapshot.cpuTotalCounters
             overlayState.value =
               overlayState.value.copy(
                 snapshot = snapshot,
+                cpuUsagePercent = cpuUsagePercent,
                 errorSummary = null,
               )
           } catch (cancellation: CancellationException) {
@@ -366,9 +380,17 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
 
 private data class OverlayUiState(
   val snapshot: ThermalSnapshot? = null,
+  val cpuUsagePercent: Float? = null,
+  val selectedItems: List<OverlayMetricItem> = DefaultOverlayItems,
   val useFahrenheit: Boolean = false,
   val intervalMs: Long = 1_000L,
   val errorSummary: String? = null,
+)
+
+private data class ResolvedOverlayEntry(
+  val label: String,
+  val value: String,
+  val color: Color,
 )
 
 @Composable
@@ -392,74 +414,129 @@ private fun ThermalOverlayPill(
       return@Surface
     }
 
-    val cpu = snapshot.summary.cpu
-    val gpu = snapshot.summary.gpu
-    val batTemp = snapshot.summary.battery?.celsius ?: snapshot.battery?.tempCelsius
-    val brd = snapshot.summary.skinBoard
-    val watts = snapshot.battery?.powerWatts
+    val entries = resolveOverlayEntries(snapshot, state)
 
     Column(
       modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
       verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-      if (cpu != null || gpu != null) {
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          cpu?.let {
-            OverlayMetric(
-              label = "CPU",
-              value = ThermalClassifier.formatTemperature(it.celsius, state.useFahrenheit),
-              color = overlaySeverityColor(it.celsius, ThermalCategory.CPU),
-            )
-          }
-          gpu?.let {
-            OverlayMetric(
-              label = "GPU",
-              value = ThermalClassifier.formatTemperature(it.celsius, state.useFahrenheit),
-              color = overlaySeverityColor(it.celsius, ThermalCategory.GPU),
-            )
-          }
-        }
-      }
-
-      if (batTemp != null || brd != null || watts != null) {
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          batTemp?.let {
-            OverlayMetric(
-              label = "BAT",
-              value = ThermalClassifier.formatTemperature(it, state.useFahrenheit),
-              color = overlaySeverityColor(it, ThermalCategory.BATTERY),
-            )
-          }
-          brd?.let {
-            OverlayMetric(
-              label = "BRD",
-              value = ThermalClassifier.formatTemperature(it.celsius, state.useFahrenheit),
-              color = overlaySeverityColor(it.celsius, ThermalCategory.SKIN_BOARD),
-            )
-          }
-          watts?.let { w ->
-            val sign = if (w > 0.05) "+" else if (w < -0.05) "-" else ""
-            OverlayMetric(
-              label = "",
-              value = String.format(Locale.US, "%s%.1fW", sign, abs(w)),
-              color = Color(0xFFB0BEC5),
-            )
-          }
-        }
-      }
-
-      if (cpu == null && gpu == null && batTemp == null && brd == null) {
+      if (entries.isEmpty()) {
         Text(
           text = state.errorSummary ?: "No active sensors",
           style = overlayTextStyle(),
         )
+      } else {
+        entries.chunked(3).forEach { rowEntries ->
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            rowEntries.forEach { entry ->
+              OverlayMetric(
+                label = entry.label,
+                value = entry.value,
+                color = entry.color,
+              )
+            }
+          }
+        }
       }
+    }
+  }
+}
+
+private fun resolveOverlayEntries(
+  snapshot: ThermalSnapshot,
+  state: OverlayUiState,
+): List<ResolvedOverlayEntry> {
+  val batTemp = snapshot.summary.battery?.celsius ?: snapshot.battery?.tempCelsius
+  return state.selectedItems.mapNotNull { item ->
+    when (item) {
+      OverlayMetricItem.CPU_TEMP ->
+        snapshot.summary.cpu?.let {
+          ResolvedOverlayEntry(
+            label = item.shortLabel,
+            value = ThermalClassifier.formatTemperature(it.celsius, state.useFahrenheit),
+            color = overlaySeverityColor(it.celsius, ThermalCategory.CPU),
+          )
+        }
+      OverlayMetricItem.CPU_LOAD ->
+        state.cpuUsagePercent?.let { usage ->
+          ResolvedOverlayEntry(
+            label = item.shortLabel,
+            value = String.format(Locale.US, "%.0f%%", usage),
+            color = Color.White,
+          )
+        } ?: ResolvedOverlayEntry(
+          label = item.shortLabel,
+          value = "—",
+          color = Color(0xFFB0BEC5),
+        )
+      OverlayMetricItem.GPU_TEMP ->
+        snapshot.summary.gpu?.let {
+          ResolvedOverlayEntry(
+            label = item.shortLabel,
+            value = ThermalClassifier.formatTemperature(it.celsius, state.useFahrenheit),
+            color = overlaySeverityColor(it.celsius, ThermalCategory.GPU),
+          )
+        }
+      OverlayMetricItem.GPU_LOAD ->
+        snapshot.gpu?.busyPercent?.let { busy ->
+          ResolvedOverlayEntry(
+            label = item.shortLabel,
+            value = String.format(Locale.US, "%.0f%%", busy),
+            color = Color.White,
+          )
+        }
+      OverlayMetricItem.GPU_CLOCK ->
+        snapshot.gpu?.curFreqMhz?.let { mhz ->
+          ResolvedOverlayEntry(
+            label = item.shortLabel,
+            value = String.format(Locale.US, "%.0f MHz", mhz),
+            color = Color.White,
+          )
+        }
+      OverlayMetricItem.RAM_USAGE ->
+        snapshot.memory?.usedPercent?.let { usedPct ->
+          ResolvedOverlayEntry(
+            label = item.shortLabel,
+            value = String.format(Locale.US, "%.0f%%", usedPct),
+            color = Color.White,
+          )
+        }
+      OverlayMetricItem.BATTERY_TEMP ->
+        batTemp?.let {
+          ResolvedOverlayEntry(
+            label = item.shortLabel,
+            value = ThermalClassifier.formatTemperature(it, state.useFahrenheit),
+            color = overlaySeverityColor(it, ThermalCategory.BATTERY),
+          )
+        }
+      OverlayMetricItem.BOARD_TEMP ->
+        snapshot.summary.skinBoard?.let {
+          ResolvedOverlayEntry(
+            label = item.shortLabel,
+            value = ThermalClassifier.formatTemperature(it.celsius, state.useFahrenheit),
+            color = overlaySeverityColor(it.celsius, ThermalCategory.SKIN_BOARD),
+          )
+        }
+      OverlayMetricItem.BATTERY_WATTS ->
+        snapshot.battery?.powerWatts?.let { w ->
+          val sign = if (w > 0.05) "+" else if (w < -0.05) "-" else ""
+          ResolvedOverlayEntry(
+            label = "",
+            value = String.format(Locale.US, "%s%.1fW", sign, abs(w)),
+            color = Color(0xFFB0BEC5),
+          )
+        }
+      OverlayMetricItem.BATTERY_PERCENT ->
+        snapshot.battery?.capacityPercent?.let { pct ->
+          ResolvedOverlayEntry(
+            label = item.shortLabel,
+            value = "$pct%",
+            color = Color.White,
+          )
+        }
     }
   }
 }

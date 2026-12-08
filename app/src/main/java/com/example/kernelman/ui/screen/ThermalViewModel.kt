@@ -1,8 +1,12 @@
 package com.example.kernelman.ui.screen
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.kernelman.thermal.CpuStatCounters
+import com.example.kernelman.thermal.DefaultOverlayItems
+import com.example.kernelman.thermal.OverlayMetricItem
+import com.example.kernelman.thermal.OverlayPreferencesRepository
 import com.example.kernelman.thermal.ThermalApi
 import com.example.kernelman.thermal.ThermalCategory
 import com.example.kernelman.thermal.ThermalClassifier
@@ -78,6 +82,7 @@ data class ThermalUiState(
   val showInactiveAndRaw: Boolean = false,
   val selectedCategory: ThermalCategory? = null,
   val searchQuery: String = "",
+  val overlayItems: List<OverlayMetricItem> = DefaultOverlayItems,
   val errorMessage: String? = null,
 ) {
   val filteredSensors: List<ThermalSensor>
@@ -96,13 +101,34 @@ data class ThermalUiState(
     }
 }
 
-class ThermalViewModel : ViewModel() {
+class ThermalViewModel(application: Application) : AndroidViewModel(application) {
+  private val overlayPrefsRepository = OverlayPreferencesRepository(application.applicationContext)
   private val mutableUiState = MutableStateFlow(ThermalUiState())
   val uiState: StateFlow<ThermalUiState> = mutableUiState.asStateFlow()
 
   private var screenActive = false
   private var pollingJob: Job? = null
   private var previousCpuCounters: CpuStatCounters? = null
+
+  init {
+    viewModelScope.launch {
+      overlayPrefsRepository.selectedItems.collect { items ->
+        mutableUiState.update { it.copy(overlayItems = items) }
+      }
+    }
+  }
+
+  fun toggleOverlayItem(item: OverlayMetricItem) {
+    viewModelScope.launch {
+      overlayPrefsRepository.toggleItem(item)
+    }
+  }
+
+  fun resetOverlayItems() {
+    viewModelScope.launch {
+      overlayPrefsRepository.resetDefaults()
+    }
+  }
 
   fun setScreenActive(active: Boolean) {
     if (screenActive == active) return
