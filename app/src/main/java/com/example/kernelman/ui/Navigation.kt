@@ -12,6 +12,7 @@ import androidx.navigation3.ui.NavDisplay
 import com.example.kernelman.ui.screen.CpuScreen
 import com.example.kernelman.ui.screen.ProfilesListScreen
 import com.example.kernelman.ui.screen.SettingsScreen
+import com.example.kernelman.ui.screen.ThermalScreen
 
 @Composable
 fun MainNavigation() {
@@ -24,6 +25,7 @@ fun MainNavigation() {
       entryProvider {
         entry<Main> {
           ProfilesListScreen(
+            onOpenLiveStats = { backStack.add(Thermal) },
             onOpenSettings = { backStack.add(Settings) },
             onAddProfile = { backStack.add(ConfigureProfile(profileId = null)) },
             onEditProfile = { profileId -> backStack.add(ConfigureProfile(profileId = profileId)) },
@@ -39,6 +41,12 @@ fun MainNavigation() {
         }
         entry<Settings> {
           SettingsScreen(
+            onBack = { backStack.removeLastOrNull() },
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
+        entry<Thermal> {
+          ThermalScreen(
             onBack = { backStack.removeLastOrNull() },
             modifier = Modifier.fillMaxSize(),
           )

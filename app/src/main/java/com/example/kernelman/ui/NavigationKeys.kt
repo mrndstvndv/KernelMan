@@ -7,5 +7,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object Settings : NavKey
 
+@Serializable data object Thermal : NavKey
+
 @Serializable data class ConfigureProfile(val profileId: String? = null) : NavKey
 

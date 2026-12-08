@@ -35,6 +35,7 @@ import com.example.kernelman.ui.component.ProfileDialogHost
 
 @Composable
 fun ProfilesListScreen(
+  onOpenLiveStats: () -> Unit,
   onOpenSettings: () -> Unit,
   onAddProfile: () -> Unit,
   onEditProfile: (String) -> Unit,
@@ -53,6 +54,7 @@ fun ProfilesListScreen(
   ProfilesListScreen(
     state = state,
     snackbarHostState = snackbarHostState,
+    onOpenLiveStats = onOpenLiveStats,
     onOpenSettings = onOpenSettings,
     onAddProfile = onAddProfile,
     onEditProfile = onEditProfile,
@@ -73,6 +75,7 @@ fun ProfilesListScreen(
 internal fun ProfilesListScreen(
   state: CpuScreenState,
   snackbarHostState: SnackbarHostState,
+  onOpenLiveStats: () -> Unit,
   onOpenSettings: () -> Unit,
   onAddProfile: () -> Unit,
   onEditProfile: (String) -> Unit,
@@ -95,9 +98,16 @@ internal fun ProfilesListScreen(
         title = { Text(text = "KernelMan") },
         actions = {
           OutlinedButton(
+            onClick = onOpenLiveStats,
+            enabled = state.profileActionInFlight == null,
+            modifier = Modifier.padding(end = 8.dp),
+          ) {
+            Text(text = "Live Stats")
+          }
+          OutlinedButton(
             onClick = onOpenSettings,
             enabled = state.profileActionInFlight == null,
-            modifier = Modifier.padding(end = 8.dp)
+            modifier = Modifier.padding(end = 8.dp),
           ) {
             Text(text = "Settings")
           }

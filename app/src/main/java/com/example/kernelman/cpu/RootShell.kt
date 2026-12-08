@@ -1,7 +1,7 @@
 package com.example.kernelman.cpu
 
 import android.util.Log
-import java.io.IOException
+import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -15,23 +15,50 @@ data class ShellResult(
 object RootShell {
   private const val tag = "RootShell"
 
-  suspend fun run(command: String): ShellResult =
-    withContext(Dispatchers.IO) {
-      Log.d(tag, "run() command=$command")
+  init {
+    Shell.enableVerboseLogging = false
+    Shell.setDefaultBuilder(
+      Shell.Builder.create()
+        .setFlags(Shell.FLAG_MOUNT_MASTER)
+        .setTimeout(10),
+    )
+  }
 
-      val process =
+  suspend fun run(command: String, logOutput: Boolean = true): ShellResult =
+    withContext(Dispatchers.IO) {
+      if (logOutput) {
+        Log.d(tag, "run() command=$command")
+      }
+
+      val shell =
         try {
-          ProcessBuilder("su", "-c", command).start()
-        } catch (exception: IOException) {
-          Log.e(tag, "run() su unavailable", exception)
-          throw CpuException(CpuError.RootUnavailable, exception)
+          Shell.getShell()
+        } catch (throwable: Throwable) {
+          Log.e(tag, "run() su unavailable", throwable)
+          throw CpuException(CpuError.RootUnavailable, throwable)
         }
 
-      val stdout = process.inputStream.bufferedReader().use { it.readText().trim() }
-      val stderr = process.errorStream.bufferedReader().use { it.readText().trim() }
-      val exitCode = process.waitFor()
+      if (!shell.isRoot) {
+        if (logOutput) {
+          Log.e(tag, "run() root shell unavailable (isRoot=false)")
+        }
+        throw CpuException(CpuError.RootUnavailable)
+      }
 
-      Log.d(tag, "run() exitCode=$exitCode stdout=$stdout stderr=$stderr")
-      ShellResult(command = command, exitCode = exitCode, stdout = stdout, stderr = stderr)
+      val stdout = ArrayList<String>()
+      val stderr = ArrayList<String>()
+      val result = Shell.cmd(command).to(stdout, stderr).exec()
+      val stdoutText = stdout.joinToString("\n").trim()
+      val stderrText = stderr.joinToString("\n").trim()
+
+      if (logOutput) {
+        Log.d(tag, "run() exitCode=${result.code} stdout=$stdoutText stderr=$stderrText")
+      }
+      ShellResult(
+        command = command,
+        exitCode = result.code,
+        stdout = stdoutText,
+        stderr = stderrText,
+      )
     }
 }
