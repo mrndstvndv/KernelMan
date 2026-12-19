@@ -13,6 +13,7 @@ import com.example.kernelman.bypass.BypassError
 import com.example.kernelman.bypass.BypassException
 import com.example.kernelman.bypass.BypassMode
 import com.example.kernelman.bypass.BypassModuleManager
+import com.example.kernelman.bypass.BypassStatus
 import com.example.kernelman.bypass.BypassTileService
 import com.example.kernelman.bypass.BypassUiState
 import com.example.kernelman.bypass.InstalledAppInfo
@@ -32,6 +33,19 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+enum class BypassChooserMode(val label: String) {
+  OFF("Off"),
+  AUTO("Auto"),
+  ON("On"),
+}
+
+internal fun resolveBypassChooserMode(status: BypassStatus): BypassChooserMode =
+  when {
+    status.bypassMode == BypassMode.ON -> BypassChooserMode.ON
+    status.isAutoGameBypassEnabled -> BypassChooserMode.AUTO
+    else -> BypassChooserMode.OFF
+  }
 
 class BypassViewModel(application: Application) : AndroidViewModel(application) {
   private companion object {
@@ -128,14 +142,55 @@ class BypassViewModel(application: Application) : AndroidViewModel(application) 
     mutableUiState.update { it.copy(showRebootPrompt = false) }
   }
 
-  fun selectMode(mode: BypassMode) {
-    val currentLimit = mutableUiState.value.status?.chargeLimit?.coerceIn(50, 95) ?: 80
+  fun selectChooserMode(mode: BypassChooserMode) {
+    val current = mutableUiState.value.status
     runAction {
       val msg =
         when (mode) {
-          BypassMode.OFF -> BypassApi.setManualBypass(false)
-          BypassMode.ON -> BypassApi.setManualBypass(true)
-          BypassMode.LIMIT -> BypassApi.setChargeLimit(currentLimit)
+          BypassChooserMode.OFF -> {
+            if (current?.bypassMode == BypassMode.ON) {
+              BypassApi.setManualBypass(false)
+            }
+            if (current?.isAutoGameBypassEnabled == true) {
+              BypassApi.setAutoGameBypass(false)
+            }
+            if (current?.bypassMode == BypassMode.LIMIT) {
+              "Auto game bypass off · Charge limit active"
+            } else {
+              "Bypass off — normal charging"
+            }
+          }
+
+          BypassChooserMode.AUTO -> {
+            if (current?.bypassMode == BypassMode.ON) {
+              BypassApi.setManualBypass(false)
+            }
+            if (current?.isAutoGameBypassEnabled != true) {
+              BypassApi.setAutoGameBypass(true)
+            }
+            "Auto game bypass enabled"
+          }
+
+          BypassChooserMode.ON -> {
+            BypassApi.setManualBypass(true)
+            "Bypass always on"
+          }
+        }
+      refreshStatusOnly()
+      BypassTileService.requestListeningState(getApplication())
+      mutableSnackbarMessages.tryEmit(msg)
+    }
+  }
+
+  fun setChargeLimitEnabled(enabled: Boolean, limitPct: Int) {
+    val clamped = limitPct.coerceIn(50, 95)
+    runAction {
+      val msg =
+        if (enabled) {
+          BypassApi.setChargeLimit(clamped)
+        } else {
+          BypassApi.setManualBypass(false)
+          "Charge limit disabled"
         }
       refreshStatusOnly()
       BypassTileService.requestListeningState(getApplication())
@@ -202,15 +257,6 @@ class BypassViewModel(application: Application) : AndroidViewModel(application) 
     val running = mutableUiState.value.status?.isDaemonRunning == true
     runAction {
       val msg = if (running) BypassApi.stopDaemon() else BypassApi.startDaemon()
-      refreshStatusOnly()
-      BypassTileService.requestListeningState(getApplication())
-      mutableSnackbarMessages.tryEmit(msg)
-    }
-  }
-
-  fun setAutoGameBypass(enabled: Boolean) {
-    runAction {
-      val msg = BypassApi.setAutoGameBypass(enabled)
       refreshStatusOnly()
       BypassTileService.requestListeningState(getApplication())
       mutableSnackbarMessages.tryEmit(msg)

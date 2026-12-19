@@ -182,13 +182,13 @@ fun BypassScreen(
     onDismissRebootPrompt = viewModel::dismissRebootPrompt,
     onOpenBatterySettings = { openBatterySettings(context) },
     onRecheckConflict = viewModel::recheckConflict,
-    onSelectMode = viewModel::selectMode,
+    onSelectChooserMode = viewModel::selectChooserMode,
+    onToggleChargeLimit = viewModel::setChargeLimitEnabled,
     onApplyChargeLimit = viewModel::applyChargeLimit,
     onUpdateThermalLimits = viewModel::updateThermalLimits,
     onSelectBypassFcc = viewModel::setBypassFccFloor,
     onEmergencyRestore = viewModel::emergencyRestore,
     onToggleDaemon = viewModel::toggleDaemon,
-    onToggleAutoGameBypass = viewModel::setAutoGameBypass,
     onRemoveGamePackage = viewModel::removeGamePackage,
     onOpenAppPicker = viewModel::ensureInstalledAppsLoaded,
     onApplySelectedGames = viewModel::applySelectedGamePackages,
@@ -227,13 +227,13 @@ internal fun BypassScreen(
   onDismissRebootPrompt: () -> Unit,
   onOpenBatterySettings: () -> Unit,
   onRecheckConflict: () -> Unit,
-  onSelectMode: (BypassMode) -> Unit,
+  onSelectChooserMode: (BypassChooserMode) -> Unit,
+  onToggleChargeLimit: (Boolean, Int) -> Unit,
   onApplyChargeLimit: (Int) -> Unit,
   onUpdateThermalLimits: (Int, Int) -> Unit,
   onSelectBypassFcc: (Int) -> Unit,
   onEmergencyRestore: () -> Unit,
   onToggleDaemon: () -> Unit,
-  onToggleAutoGameBypass: (Boolean) -> Unit,
   onRemoveGamePackage: (String) -> Unit,
   onOpenAppPicker: () -> Unit,
   onApplySelectedGames: (Set<String>) -> Unit,
@@ -440,12 +440,26 @@ internal fun BypassScreen(
         }
 
         state.status?.let { status ->
+          val chooserMode = resolveBypassChooserMode(status)
+          val isAlwaysOn = chooserMode == BypassChooserMode.ON
+
           item(key = "bypass_hero") {
             BypassHeroCard(
               status = status,
+              chooserMode = chooserMode,
               isModuleActive = state.isModuleActive,
               isBusy = state.isActionInFlight,
-              onSelectMode = onSelectMode,
+              onSelectChooserMode = onSelectChooserMode,
+            )
+          }
+
+          item(key = "charge_limit") {
+            ChargeLimitCard(
+              status = status,
+              isOverriddenByAlwaysOn = isAlwaysOn,
+              isModuleActive = state.isModuleActive,
+              isBusy = state.isActionInFlight,
+              onToggleChargeLimit = onToggleChargeLimit,
               onApplyChargeLimit = onApplyChargeLimit,
             )
           }
@@ -453,11 +467,10 @@ internal fun BypassScreen(
           item(key = "auto_game_bypass") {
             AutoGameBypassCard(
               status = status,
-              isOverriddenByAlwaysOn = status.bypassMode == BypassMode.ON,
+              chooserMode = chooserMode,
               installedApps = state.installedApps,
               isModuleActive = state.isModuleActive,
               isBusy = state.isActionInFlight,
-              onToggleAutoGameBypass = onToggleAutoGameBypass,
               onRemovePackage = onRemoveGamePackage,
               onOpenAppPicker = {
                 onOpenAppPicker()
@@ -640,33 +653,31 @@ private fun ModuleSetupCard(
 @Composable
 private fun BypassHeroCard(
   status: BypassStatus,
+  chooserMode: BypassChooserMode,
   isModuleActive: Boolean,
   isBusy: Boolean,
-  onSelectMode: (BypassMode) -> Unit,
-  onApplyChargeLimit: (Int) -> Unit,
+  onSelectChooserMode: (BypassChooserMode) -> Unit,
 ) {
   val isDark = isSystemInDarkTheme()
   val isBypassEngaged = status.isBypassNow || status.isBypassActive
   val controlsEnabled = isModuleActive && !isBusy
-
-  var sliderLimit by remember(status.chargeLimit) { mutableFloatStateOf(status.chargeLimit.coerceIn(50, 95).toFloat()) }
-  var showLimitEditor by remember(status.bypassMode) { mutableStateOf(status.bypassMode == BypassMode.LIMIT) }
+  val isChargeLimitOn = status.bypassMode == BypassMode.LIMIT
 
   val modeDescription =
-    when (status.bypassMode) {
-      BypassMode.OFF ->
-        if (status.isAutoGameBypassEnabled) {
-          "Normal charging — bypasses automatically in selected games"
+    when (chooserMode) {
+      BypassChooserMode.OFF ->
+        if (isChargeLimitOn) {
+          "Normal charging up to ${status.chargeLimit}%, then holds with bypass"
         } else {
           "Normal charging — bypass disabled"
         }
-      BypassMode.ON -> "Always bypasses charging while plugged in"
-      BypassMode.LIMIT ->
-        if (status.isAutoGameBypassEnabled) {
-          "Charges to ${status.chargeLimit}% — bypasses immediately in selected games"
+      BypassChooserMode.AUTO ->
+        if (isChargeLimitOn) {
+          "Bypasses in selected games · Charge limit ${status.chargeLimit}% active"
         } else {
-          "Charges to ${status.chargeLimit}%, then holds with bypass"
+          "Bypasses automatically while a selected game is open"
         }
+      BypassChooserMode.ON -> "Always bypasses charging while plugged in"
     }
 
   val (pillLabel, pillBg, pillFg) =
@@ -761,33 +772,18 @@ private fun BypassHeroCard(
       }
     }
 
-    // 3-mode selector right in the hero card
-    Column {
+    // 3-way Off / Auto / On chooser
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
       SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-        BypassMode.entries.forEachIndexed { index, mode ->
+        BypassChooserMode.entries.forEachIndexed { index, mode ->
           SegmentedButton(
-            selected = status.bypassMode == mode,
-            onClick = {
-              if (mode == BypassMode.LIMIT) {
-                showLimitEditor = true
-                if (status.bypassMode != BypassMode.LIMIT) {
-                  onApplyChargeLimit(sliderLimit.roundToInt())
-                }
-              } else {
-                showLimitEditor = false
-                onSelectMode(mode)
-              }
-            },
-            shape = SegmentedButtonDefaults.itemShape(index = index, count = BypassMode.entries.size),
+            selected = chooserMode == mode,
+            onClick = { onSelectChooserMode(mode) },
+            shape = SegmentedButtonDefaults.itemShape(index = index, count = BypassChooserMode.entries.size),
             enabled = controlsEnabled,
           ) {
             Text(
-              text =
-                when (mode) {
-                  BypassMode.OFF -> "Off"
-                  BypassMode.ON -> "Always On"
-                  BypassMode.LIMIT -> "Limit"
-                },
+              text = mode.label,
               maxLines = 1,
             )
           }
@@ -798,50 +794,131 @@ private fun BypassHeroCard(
         text = modeDescription,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 8.dp, start = 2.dp),
+        modifier = Modifier.padding(start = 2.dp),
       )
+    }
+  }
+}
 
-      AnimatedVisibility(
-        visible = showLimitEditor || status.bypassMode == BypassMode.LIMIT,
-        enter =
-          expandVertically(animationSpec = spring(dampingRatio = 0.9f, stiffness = 450f)) +
-            fadeIn(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
-        exit =
-          shrinkVertically(animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 500f)) +
-            fadeOut(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+@Composable
+private fun ChargeLimitCard(
+  status: BypassStatus,
+  isOverriddenByAlwaysOn: Boolean,
+  isModuleActive: Boolean,
+  isBusy: Boolean,
+  onToggleChargeLimit: (Boolean, Int) -> Unit,
+  onApplyChargeLimit: (Int) -> Unit,
+) {
+  val isLimitEnabled = status.bypassMode == BypassMode.LIMIT && !isOverriddenByAlwaysOn
+  val cardControlsEnabled = isModuleActive && !isBusy && !isOverriddenByAlwaysOn
+  var sliderLimit by remember(status.chargeLimit) { mutableFloatStateOf(status.chargeLimit.coerceIn(50, 95).toFloat()) }
+  val targetLimit = sliderLimit.roundToInt().coerceIn(50, 95)
+  val resumeLimit = (targetLimit - 3).coerceAtLeast(47)
+  val isDirty = targetLimit != status.chargeLimit
+
+  KernelCard(
+    modifier = Modifier.alpha(if (isOverriddenByAlwaysOn) 0.55f else 1f),
+    verticalSpacing = 0.dp,
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Row(
+        modifier = Modifier.weight(1f).padding(end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        val targetLimit = sliderLimit.roundToInt().coerceIn(50, 95)
-        val resumeLimit = (targetLimit - 3).coerceAtLeast(47)
-        Column(
-          modifier = Modifier.padding(top = 12.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
+        Surface(
+          shape = CircleShape,
+          color =
+            if (isLimitEnabled) {
+              MaterialTheme.colorScheme.secondaryContainer
+            } else {
+              MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+          contentColor =
+            if (isLimitEnabled) {
+              MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+              MaterialTheme.colorScheme.onSurfaceVariant
+            },
+          modifier = Modifier.size(40.dp),
         ) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(
-              text = "Hold at $targetLimit% · Resume at $resumeLimit%",
-              style = MaterialTheme.typography.bodyMedium.tabular(),
-              fontWeight = FontWeight.Medium,
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = KernelIcons.Bolt,
+              contentDescription = null,
+              modifier = Modifier.size(20.dp),
             )
-            FilledTonalButton(
-              onClick = { onApplyChargeLimit(targetLimit) },
-              enabled = controlsEnabled,
-              contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-            ) {
-              Text(text = "Apply")
-            }
           }
-          Slider(
-            value = sliderLimit,
-            onValueChange = { sliderLimit = it },
-            valueRange = 50f..95f,
-            steps = 44,
-            enabled = controlsEnabled,
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = "Charge Limit",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Text(
+            text =
+              when {
+                isOverriddenByAlwaysOn -> "Overridden while Bypass is On"
+                isLimitEnabled -> "Hold at ${status.chargeLimit}% · Resume at ${status.resumeLimit}%"
+                else -> "Stop charging at a target percentage"
+              },
+            style = MaterialTheme.typography.bodySmall.tabular(),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
+      }
+
+      Switch(
+        checked = isLimitEnabled,
+        onCheckedChange = { enabled -> onToggleChargeLimit(enabled, targetLimit) },
+        enabled = cardControlsEnabled,
+      )
+    }
+
+    AnimatedVisibility(
+      visible = isLimitEnabled,
+      enter =
+        expandVertically(animationSpec = spring(dampingRatio = 0.9f, stiffness = 450f)) +
+          fadeIn(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+      exit =
+        shrinkVertically(animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 500f)) +
+          fadeOut(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "Hold at $targetLimit% · Resume at $resumeLimit%",
+            style = MaterialTheme.typography.bodyMedium.tabular(),
+            fontWeight = FontWeight.Medium,
+          )
+          FilledTonalButton(
+            onClick = { onApplyChargeLimit(targetLimit) },
+            enabled = cardControlsEnabled && isDirty,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+          ) {
+            Text(text = "Apply")
+          }
+        }
+        Slider(
+          value = sliderLimit,
+          onValueChange = { sliderLimit = it },
+          valueRange = 50f..95f,
+          steps = 44,
+          enabled = cardControlsEnabled,
+        )
       }
     }
   }
@@ -883,21 +960,20 @@ private fun CompactVitalStat(
 @Composable
 private fun AutoGameBypassCard(
   status: BypassStatus,
-  isOverriddenByAlwaysOn: Boolean,
+  chooserMode: BypassChooserMode,
   installedApps: List<InstalledAppInfo>,
   isModuleActive: Boolean,
   isBusy: Boolean,
-  onToggleAutoGameBypass: (Boolean) -> Unit,
   onRemovePackage: (String) -> Unit,
   onOpenAppPicker: () -> Unit,
 ) {
-  val cardControlsEnabled = isModuleActive && !isBusy && !isOverriddenByAlwaysOn
+  val isAutoActive = chooserMode == BypassChooserMode.AUTO
+  val cardControlsEnabled = isModuleActive && !isBusy && isAutoActive
   val appLabels = remember(installedApps) { installedApps.associateBy { it.packageName } }
   val configuredPackages = status.gamePackageList
-  val isActivelyEnabled = status.isAutoGameBypassEnabled && !isOverriddenByAlwaysOn
 
   KernelCard(
-    modifier = Modifier.alpha(if (isOverriddenByAlwaysOn) 0.55f else 1f),
+    modifier = Modifier.alpha(if (isAutoActive) 1f else 0.55f),
     verticalSpacing = 12.dp,
   ) {
     Row(
@@ -906,20 +982,20 @@ private fun AutoGameBypassCard(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Row(
-        modifier = Modifier.weight(1f).padding(end = 12.dp),
+        modifier = Modifier.weight(1f).padding(end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         Surface(
           shape = CircleShape,
           color =
-            if (isActivelyEnabled) {
+            if (isAutoActive) {
               MaterialTheme.colorScheme.secondaryContainer
             } else {
               MaterialTheme.colorScheme.surfaceContainerHigh
             },
           contentColor =
-            if (isActivelyEnabled) {
+            if (isAutoActive) {
               MaterialTheme.colorScheme.onSecondaryContainer
             } else {
               MaterialTheme.colorScheme.onSurfaceVariant
@@ -937,15 +1013,16 @@ private fun AutoGameBypassCard(
 
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
           Text(
-            text = "Auto Game Bypass",
+            text = "Auto Bypass Apps",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
           )
           Text(
             text =
               when {
-                isOverriddenByAlwaysOn -> "Overridden while Always On is active"
-                configuredPackages.isEmpty() -> "Bypass automatically in selected games"
+                chooserMode == BypassChooserMode.ON -> "Overridden while Bypass is On"
+                chooserMode == BypassChooserMode.OFF -> "Select Auto above to use game bypass"
+                configuredPackages.isEmpty() -> "Add games or emulators for Auto bypass"
                 else -> "${configuredPackages.size} ${if (configuredPackages.size == 1) "app" else "apps"} configured"
               },
             style = MaterialTheme.typography.bodySmall,
@@ -954,10 +1031,25 @@ private fun AutoGameBypassCard(
         }
       }
 
-      Switch(
-        checked = status.isAutoGameBypassEnabled,
-        onCheckedChange = onToggleAutoGameBypass,
-        enabled = cardControlsEnabled,
+      StatusPill(
+        text =
+          when (chooserMode) {
+            BypassChooserMode.AUTO -> "Active"
+            BypassChooserMode.ON -> "Overridden"
+            BypassChooserMode.OFF -> "Off"
+          },
+        containerColor =
+          if (isAutoActive) {
+            MaterialTheme.colorScheme.primaryContainer
+          } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+          },
+        contentColor =
+          if (isAutoActive) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+          } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+          },
       )
     }
 
