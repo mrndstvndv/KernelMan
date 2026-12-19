@@ -1,6 +1,12 @@
 package com.example.kernelman.ui.component
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -11,8 +17,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -26,7 +34,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -520,7 +527,7 @@ fun ActiveThrottlingCard(
 
   KernelCard(
     modifier = modifier,
-    verticalSpacing = 10.dp,
+    verticalSpacing = 0.dp,
   ) {
     Row(
       modifier =
@@ -553,8 +560,19 @@ fun ActiveThrottlingCard(
       )
     }
 
-    AnimatedVisibility(visible = expanded) {
+    AnimatedVisibility(
+      visible = expanded,
+      enter =
+        expandVertically(
+          animationSpec = spring(dampingRatio = 0.9f, stiffness = 450f),
+        ) + fadeIn(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+      exit =
+        shrinkVertically(
+          animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 500f),
+        ) + fadeOut(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+    ) {
       FlowRow(
+        modifier = Modifier.padding(top = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
@@ -697,7 +715,7 @@ fun OverlayControlCard(
     shape = RoundedCornerShape(KernelTokens.HeroCornerRadius),
     border = border,
     contentPadding = PaddingValues(16.dp),
-    verticalSpacing = 10.dp,
+    verticalSpacing = 0.dp,
   ) {
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -759,10 +777,12 @@ fun OverlayControlCard(
       )
     }
 
+    Spacer(modifier = Modifier.height(10.dp))
     HorizontalDivider(color = contentColor.copy(alpha = 0.12f))
+    Spacer(modifier = Modifier.height(8.dp))
 
     Row(
-      modifier = Modifier.fillMaxWidth(),
+      modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp),
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -770,7 +790,7 @@ fun OverlayControlCard(
         modifier =
           Modifier
             .clickable { customizeExpanded = !customizeExpanded }
-            .padding(vertical = 4.dp),
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
@@ -789,12 +809,27 @@ fun OverlayControlCard(
       }
 
       Row(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        if (customizeExpanded && (selectedItems != DefaultOverlayItems || textSizeSp != DefaultOverlayTextSizeSp)) {
-          TextButton(onClick = onResetItems) {
-            Text(text = "Reset")
+        val showReset = customizeExpanded && (selectedItems != DefaultOverlayItems || textSizeSp != DefaultOverlayTextSizeSp)
+        AnimatedVisibility(
+          visible = showReset,
+          enter = fadeIn(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+          exit = fadeOut(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+        ) {
+          Surface(
+            onClick = onResetItems,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.primary,
+          ) {
+            Text(
+              text = "Reset",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            )
           }
         }
         if (onAddQuickSettingsTile != null) {
@@ -812,8 +847,21 @@ fun OverlayControlCard(
       }
     }
 
-    AnimatedVisibility(visible = customizeExpanded) {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    AnimatedVisibility(
+      visible = customizeExpanded,
+      enter =
+        expandVertically(
+          animationSpec = spring(dampingRatio = 0.9f, stiffness = 450f),
+        ) + fadeIn(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+      exit =
+        shrinkVertically(
+          animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 500f),
+        ) + fadeOut(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(top = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
         FlowRow(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalArrangement = Arrangement.spacedBy(4.dp),

@@ -6,6 +6,12 @@ import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -278,7 +284,7 @@ private fun BootProfileUnifiedCard(
       else -> "Uses ${selectedSpecificProfile.name}"
     }
 
-  KernelCard(verticalSpacing = 12.dp) {
+  KernelCard(verticalSpacing = 0.dp) {
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
@@ -308,6 +314,7 @@ private fun BootProfileUnifiedCard(
         text = "Create at least one profile first to enable boot apply.",
         color = MaterialTheme.colorScheme.error,
         style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.padding(top = 10.dp),
       )
     }
 
@@ -316,6 +323,7 @@ private fun BootProfileUnifiedCard(
         shape = RoundedCornerShape(KernelTokens.InnerTileCornerRadius),
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier.padding(top = 12.dp),
       ) {
         Row(
           modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -347,8 +355,19 @@ private fun BootProfileUnifiedCard(
       }
     }
 
-    AnimatedVisibility(visible = enabled) {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    AnimatedVisibility(
+      visible = enabled,
+      enter =
+        expandVertically(animationSpec = spring(dampingRatio = 0.9f, stiffness = 450f)) +
+          fadeIn(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+      exit =
+        shrinkVertically(animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 500f)) +
+          fadeOut(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
         Text(
@@ -383,8 +402,19 @@ private fun BootProfileUnifiedCard(
       }
     }
 
-    AnimatedVisibility(visible = hasBootChangesEnabled) {
-      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    AnimatedVisibility(
+      visible = hasBootChangesEnabled,
+      enter =
+        expandVertically(animationSpec = spring(dampingRatio = 0.9f, stiffness = 450f)) +
+          fadeIn(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+      exit =
+        shrinkVertically(animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 500f)) +
+          fadeOut(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         DelaySecondsField(
           delaySeconds = delaySeconds,
@@ -395,7 +425,10 @@ private fun BootProfileUnifiedCard(
     }
 
     bootApplyStatus.lastResult?.let { result ->
-      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+      HorizontalDivider(
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        modifier = Modifier.padding(top = 12.dp, bottom = 10.dp),
+      )
       val (bg, fg) =
         when (result) {
           ProfileBootApplyResult.SUCCESS ->

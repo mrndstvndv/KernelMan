@@ -7,6 +7,12 @@ import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -77,6 +83,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -446,6 +453,7 @@ internal fun BypassScreen(
           item(key = "auto_game_bypass") {
             AutoGameBypassCard(
               status = status,
+              isOverriddenByAlwaysOn = status.bypassMode == BypassMode.ON,
               installedApps = state.installedApps,
               isModuleActive = state.isModuleActive,
               isBusy = state.isActionInFlight,
@@ -644,6 +652,23 @@ private fun BypassHeroCard(
   var sliderLimit by remember(status.chargeLimit) { mutableFloatStateOf(status.chargeLimit.coerceIn(50, 95).toFloat()) }
   var showLimitEditor by remember(status.bypassMode) { mutableStateOf(status.bypassMode == BypassMode.LIMIT) }
 
+  val modeDescription =
+    when (status.bypassMode) {
+      BypassMode.OFF ->
+        if (status.isAutoGameBypassEnabled) {
+          "Normal charging — bypasses automatically in selected games"
+        } else {
+          "Normal charging — bypass disabled"
+        }
+      BypassMode.ON -> "Always bypasses charging while plugged in"
+      BypassMode.LIMIT ->
+        if (status.isAutoGameBypassEnabled) {
+          "Charges to ${status.chargeLimit}% — bypasses immediately in selected games"
+        } else {
+          "Charges to ${status.chargeLimit}%, then holds with bypass"
+        }
+    }
+
   val (pillLabel, pillBg, pillFg) =
     when {
       status.isThermalPaused ->
@@ -736,8 +761,8 @@ private fun BypassHeroCard(
       }
     }
 
-    // Mode selector right in the hero card
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // 3-mode selector right in the hero card
+    Column {
       SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
         BypassMode.entries.forEachIndexed { index, mode ->
           SegmentedButton(
@@ -759,8 +784,8 @@ private fun BypassHeroCard(
             Text(
               text =
                 when (mode) {
-                  BypassMode.OFF -> "Normal"
-                  BypassMode.ON -> "Manual"
+                  BypassMode.OFF -> "Off"
+                  BypassMode.ON -> "Always On"
                   BypassMode.LIMIT -> "Limit"
                 },
               maxLines = 1,
@@ -769,11 +794,26 @@ private fun BypassHeroCard(
         }
       }
 
-      AnimatedVisibility(visible = showLimitEditor || status.bypassMode == BypassMode.LIMIT) {
+      Text(
+        text = modeDescription,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 8.dp, start = 2.dp),
+      )
+
+      AnimatedVisibility(
+        visible = showLimitEditor || status.bypassMode == BypassMode.LIMIT,
+        enter =
+          expandVertically(animationSpec = spring(dampingRatio = 0.9f, stiffness = 450f)) +
+            fadeIn(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+        exit =
+          shrinkVertically(animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 500f)) +
+            fadeOut(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+      ) {
         val targetLimit = sliderLimit.roundToInt().coerceIn(50, 95)
         val resumeLimit = (targetLimit - 3).coerceAtLeast(47)
         Column(
-          modifier = Modifier.padding(top = 4.dp),
+          modifier = Modifier.padding(top = 12.dp),
           verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           Row(
@@ -843,6 +883,7 @@ private fun CompactVitalStat(
 @Composable
 private fun AutoGameBypassCard(
   status: BypassStatus,
+  isOverriddenByAlwaysOn: Boolean,
   installedApps: List<InstalledAppInfo>,
   isModuleActive: Boolean,
   isBusy: Boolean,
@@ -850,11 +891,15 @@ private fun AutoGameBypassCard(
   onRemovePackage: (String) -> Unit,
   onOpenAppPicker: () -> Unit,
 ) {
-  val controlsEnabled = isModuleActive && !isBusy
+  val cardControlsEnabled = isModuleActive && !isBusy && !isOverriddenByAlwaysOn
   val appLabels = remember(installedApps) { installedApps.associateBy { it.packageName } }
   val configuredPackages = status.gamePackageList
+  val isActivelyEnabled = status.isAutoGameBypassEnabled && !isOverriddenByAlwaysOn
 
-  KernelCard(verticalSpacing = 12.dp) {
+  KernelCard(
+    modifier = Modifier.alpha(if (isOverriddenByAlwaysOn) 0.55f else 1f),
+    verticalSpacing = 12.dp,
+  ) {
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.SpaceBetween,
@@ -868,13 +913,13 @@ private fun AutoGameBypassCard(
         Surface(
           shape = CircleShape,
           color =
-            if (status.isAutoGameBypassEnabled) {
+            if (isActivelyEnabled) {
               MaterialTheme.colorScheme.secondaryContainer
             } else {
               MaterialTheme.colorScheme.surfaceContainerHigh
             },
           contentColor =
-            if (status.isAutoGameBypassEnabled) {
+            if (isActivelyEnabled) {
               MaterialTheme.colorScheme.onSecondaryContainer
             } else {
               MaterialTheme.colorScheme.onSurfaceVariant
@@ -898,10 +943,10 @@ private fun AutoGameBypassCard(
           )
           Text(
             text =
-              if (configuredPackages.isEmpty()) {
-                "Bypass only while selected apps are open"
-              } else {
-                "${configuredPackages.size} ${if (configuredPackages.size == 1) "app" else "apps"} configured"
+              when {
+                isOverriddenByAlwaysOn -> "Overridden while Always On is active"
+                configuredPackages.isEmpty() -> "Bypass automatically in selected games"
+                else -> "${configuredPackages.size} ${if (configuredPackages.size == 1) "app" else "apps"} configured"
               },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -912,7 +957,7 @@ private fun AutoGameBypassCard(
       Switch(
         checked = status.isAutoGameBypassEnabled,
         onCheckedChange = onToggleAutoGameBypass,
-        enabled = controlsEnabled,
+        enabled = cardControlsEnabled,
       )
     }
 
@@ -923,7 +968,7 @@ private fun AutoGameBypassCard(
           ConfiguredGameRow(
             packageName = pkg,
             label = info?.label,
-            enabled = controlsEnabled,
+            enabled = cardControlsEnabled,
             onRemove = { onRemovePackage(pkg) },
           )
         }
@@ -932,7 +977,7 @@ private fun AutoGameBypassCard(
 
     FilledTonalButton(
       onClick = onOpenAppPicker,
-      enabled = controlsEnabled,
+      enabled = cardControlsEnabled,
       modifier = Modifier.fillMaxWidth(),
     ) {
       Text(
@@ -978,7 +1023,7 @@ private fun SafetyAndAdvancedCard(
       }
     }
 
-  KernelCard(verticalSpacing = 12.dp) {
+  KernelCard(verticalSpacing = 0.dp) {
     Row(
       modifier =
         Modifier
@@ -1028,8 +1073,19 @@ private fun SafetyAndAdvancedCard(
       )
     }
 
-    AnimatedVisibility(visible = expanded) {
-      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    AnimatedVisibility(
+      visible = expanded,
+      enter =
+        expandVertically(animationSpec = spring(dampingRatio = 0.9f, stiffness = 450f)) +
+          fadeIn(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+      exit =
+        shrinkVertically(animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 500f)) +
+          fadeOut(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
         // Thermal Guard
@@ -1194,11 +1250,12 @@ private fun SafetyAndAdvancedCard(
           }
 
           // Daemon Log viewer
-          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Column {
             Row(
               modifier =
                 Modifier
                   .fillMaxWidth()
+                  .heightIn(min = 36.dp)
                   .clickable {
                     val next = !logExpanded
                     logExpanded = next
@@ -1212,10 +1269,28 @@ private fun SafetyAndAdvancedCard(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
               )
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                if (logExpanded) {
-                  TextButton(onClick = onRefreshLog, enabled = !isLoadingLog) {
-                    Text(text = if (isLoadingLog) "Loading…" else "Refresh")
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                AnimatedVisibility(
+                  visible = logExpanded,
+                  enter = fadeIn(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+                  exit = fadeOut(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+                ) {
+                  Surface(
+                    onClick = onRefreshLog,
+                    enabled = !isLoadingLog,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                  ) {
+                    Text(
+                      text = if (isLoadingLog) "Loading…" else "Refresh",
+                      style = MaterialTheme.typography.labelMedium,
+                      fontWeight = FontWeight.SemiBold,
+                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
                   }
                 }
                 Icon(
@@ -1226,11 +1301,19 @@ private fun SafetyAndAdvancedCard(
               }
             }
 
-            AnimatedVisibility(visible = logExpanded) {
+            AnimatedVisibility(
+              visible = logExpanded,
+              enter =
+                expandVertically(animationSpec = spring(dampingRatio = 0.9f, stiffness = 450f)) +
+                  fadeIn(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+              exit =
+                shrinkVertically(animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 500f)) +
+                  fadeOut(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+            ) {
               Surface(
                 shape = RoundedCornerShape(KernelTokens.InnerTileCornerRadius),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
               ) {
                 Text(
                   text = daemonLogTail.ifBlank { if (isLoadingLog) "Loading bypassd.log…" else "(Log is empty)" },
