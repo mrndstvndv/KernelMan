@@ -75,6 +75,10 @@ fun SparklineChart(
   maxRange: Float? = null,
 ) {
   val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+  val strokePath = remember { Path() }
+  val fillPath = remember { Path() }
+  val fillColors = remember(lineColor) { listOf(lineColor.copy(alpha = 0.24f), lineColor.copy(alpha = 0.01f)) }
+
   Canvas(
     modifier =
       modifier
@@ -107,8 +111,8 @@ fun SparklineChart(
     }
 
     val stepX = size.width / (values.size - 1).toFloat()
-    val strokePath = Path()
-    val fillPath = Path()
+    strokePath.reset()
+    fillPath.reset()
 
     values.forEachIndexed { index, value ->
       val x = index * stepX
@@ -131,7 +135,7 @@ fun SparklineChart(
       path = fillPath,
       brush =
         Brush.verticalGradient(
-          colors = listOf(lineColor.copy(alpha = 0.24f), lineColor.copy(alpha = 0.01f)),
+          colors = fillColors,
           startY = 0f,
           endY = size.height,
         ),

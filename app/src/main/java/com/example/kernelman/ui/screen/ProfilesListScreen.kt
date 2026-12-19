@@ -47,7 +47,6 @@ import com.example.kernelman.ui.component.KernelIcons
 import com.example.kernelman.ui.component.KernelTokens
 import com.example.kernelman.ui.component.ProfileCard
 import com.example.kernelman.ui.component.ProfileDialogHost
-import com.example.kernelman.ui.component.SectionLabel
 
 @Composable
 fun ProfilesListScreen(
@@ -175,10 +174,6 @@ internal fun ProfilesListScreen(
             )
           }
         } else {
-          item(key = "profiles_section_header") {
-            SectionLabel(title = "Profiles (${state.profiles.size})")
-          }
-
           items(items = state.profiles, key = { it.id }) { profile ->
             val compatibilityIssue =
               remember(profile, state.cpuPolicies, state.gpuPolicies) {

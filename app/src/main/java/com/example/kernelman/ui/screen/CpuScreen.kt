@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -58,6 +59,13 @@ fun CpuScreen(
 
   LaunchedEffect(viewModel, profileId) {
     viewModel.startEditingProfile(profileId)
+  }
+
+  DisposableEffect(viewModel) {
+    viewModel.setFrequencyPollingActive(true)
+    onDispose {
+      viewModel.setFrequencyPollingActive(false)
+    }
   }
 
   LaunchedEffect(viewModel) {

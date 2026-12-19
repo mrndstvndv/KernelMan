@@ -1,8 +1,8 @@
 package com.example.kernelman.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,10 +10,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
@@ -31,6 +35,8 @@ import com.example.kernelman.ui.screen.ProfilesListScreen
 import com.example.kernelman.ui.screen.SettingsScreen
 import com.example.kernelman.ui.screen.ThermalScreen
 import com.example.kernelman.ui.screen.ThermalViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 @Composable
 fun MainNavigation(
@@ -40,22 +46,24 @@ fun MainNavigation(
 ) {
   val backStack = rememberNavBackStack(Main)
   var selectedTab by rememberSaveable { mutableStateOf(initialDestination.toTopLevelTab()) }
+  var visitedTabs by remember { mutableStateOf(setOf(selectedTab)) }
 
   // Share top-level ViewModels at Activity scope so tab switches stay instant and preserve state.
   val cpuViewModel: CpuViewModel = viewModel()
   val thermalViewModel: ThermalViewModel = viewModel()
   val bypassViewModel: BypassViewModel = viewModel()
 
-  val isOverlayRunning by ThermalOverlayService.isRunning.collectAsStateWithLifecycle()
-  val cpuState by cpuViewModel.uiState.collectAsStateWithLifecycle()
-  val bypassState by bypassViewModel.uiState.collectAsStateWithLifecycle()
-  val isBypassActive =
-    bypassState.status?.let { it.isBypassNow || it.isBypassActive } == true
+  LaunchedEffect(selectedTab) {
+    if (selectedTab !in visitedTabs) {
+      visitedTabs = visitedTabs + selectedTab
+    }
+  }
 
   LaunchedEffect(navigationEventId) {
     if (navigationEventId > 0 && pendingDestination != null) {
       val targetTab = pendingDestination.toTopLevelTab()
       selectedTab = targetTab
+      visitedTabs = visitedTabs + targetTab
       while (backStack.size > 1) {
         backStack.removeLastOrNull()
       }
@@ -75,50 +83,50 @@ fun MainNavigation(
           }
 
           Box(modifier = Modifier.fillMaxSize()) {
-            Crossfade(
-              targetState = selectedTab,
-              animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f),
-              label = "topLevelTabTransition",
-              modifier = Modifier.fillMaxSize(),
-            ) { tab ->
-              when (tab) {
-                TopLevelTab.HOME -> {
-                  ProfilesListScreen(
-                    onOpenSettings = { backStack.add(Settings) },
-                    onAddProfile = { backStack.add(ConfigureProfile(profileId = null)) },
-                    onEditProfile = { profileId -> backStack.add(ConfigureProfile(profileId = profileId)) },
-                    viewModel = cpuViewModel,
-                    modifier = Modifier.fillMaxSize(),
-                  )
-                }
-
-                TopLevelTab.MONITOR -> {
-                  ThermalScreen(
-                    isActiveTab = isAtRoot && selectedTab == TopLevelTab.MONITOR,
-                    viewModel = thermalViewModel,
-                    modifier = Modifier.fillMaxSize(),
-                  )
-                }
-
-                TopLevelTab.BYPASS -> {
-                  BypassScreen(
-                    isActiveTab = isAtRoot && selectedTab == TopLevelTab.BYPASS,
-                    viewModel = bypassViewModel,
-                    modifier = Modifier.fillMaxSize(),
-                  )
-                }
+            // Keep visited tabs alive so switching tabs is a pure GPU layer swap with
+            // zero recomposition, zero layout recreation, and preserved scroll positions.
+            if (TopLevelTab.HOME in visitedTabs) {
+              KeepAliveTabSlot(selected = selectedTab == TopLevelTab.HOME) {
+                ProfilesListScreen(
+                  onOpenSettings = { backStack.add(Settings) },
+                  onAddProfile = { backStack.add(ConfigureProfile(profileId = null)) },
+                  onEditProfile = { profileId -> backStack.add(ConfigureProfile(profileId = profileId)) },
+                  viewModel = cpuViewModel,
+                  modifier = Modifier.fillMaxSize(),
+                )
               }
             }
 
-            FloatingNavBar(
+            if (TopLevelTab.MONITOR in visitedTabs) {
+              KeepAliveTabSlot(selected = selectedTab == TopLevelTab.MONITOR) {
+                ThermalScreen(
+                  isActiveTab = isAtRoot && selectedTab == TopLevelTab.MONITOR,
+                  viewModel = thermalViewModel,
+                  modifier = Modifier.fillMaxSize(),
+                )
+              }
+            }
+
+            if (TopLevelTab.BYPASS in visitedTabs) {
+              KeepAliveTabSlot(selected = selectedTab == TopLevelTab.BYPASS) {
+                BypassScreen(
+                  isActiveTab = isAtRoot && selectedTab == TopLevelTab.BYPASS,
+                  viewModel = bypassViewModel,
+                  modifier = Modifier.fillMaxSize(),
+                )
+              }
+            }
+
+            FloatingNavDock(
               selectedTab = selectedTab,
-              onSelectTab = { selectedTab = it },
-              monitorActiveDot = isOverlayRunning,
-              bypassActiveDot = isBypassActive,
-              showAddFab = selectedTab == TopLevelTab.HOME,
-              addFabEnabled = cpuState.profileActionInFlight == null,
-              onAddClick = { backStack.add(ConfigureProfile(profileId = null)) },
-              modifier = Modifier.align(Alignment.BottomCenter),
+              onSelectTab = { tab ->
+                visitedTabs = visitedTabs + tab
+                selectedTab = tab
+              },
+              onAddProfile = { backStack.add(ConfigureProfile(profileId = null)) },
+              cpuViewModel = cpuViewModel,
+              bypassViewModel = bypassViewModel,
+              modifier = Modifier.align(Alignment.BottomCenter).zIndex(10f),
             )
           }
         }
@@ -139,6 +147,69 @@ fun MainNavigation(
           )
         }
       },
+  )
+}
+
+@Composable
+private fun KeepAliveTabSlot(
+  selected: Boolean,
+  content: @Composable () -> Unit,
+) {
+  val alpha by
+    animateFloatAsState(
+      targetValue = if (selected) 1f else 0f,
+      animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 2400f),
+      label = "tabLayerAlpha",
+    )
+  val semanticsModifier = if (selected) Modifier else Modifier.clearAndSetSemantics {}
+
+  Box(
+    modifier =
+      Modifier
+        .fillMaxSize()
+        .zIndex(if (selected) 1f else 0f)
+        .graphicsLayer { this.alpha = alpha }
+        .then(semanticsModifier),
+  ) {
+    content()
+  }
+}
+
+@Composable
+private fun FloatingNavDock(
+  selectedTab: TopLevelTab,
+  onSelectTab: (TopLevelTab) -> Unit,
+  onAddProfile: () -> Unit,
+  cpuViewModel: CpuViewModel,
+  bypassViewModel: BypassViewModel,
+  modifier: Modifier = Modifier,
+) {
+  val isOverlayRunning by ThermalOverlayService.isRunning.collectAsStateWithLifecycle()
+  val isBypassActiveFlow =
+    remember(bypassViewModel) {
+      bypassViewModel.uiState
+        .map { state -> state.status?.let { it.isBypassNow || it.isBypassActive } == true }
+        .distinctUntilChanged()
+    }
+  val isBypassActive by isBypassActiveFlow.collectAsStateWithLifecycle(initialValue = false)
+
+  val isAddEnabledFlow =
+    remember(cpuViewModel) {
+      cpuViewModel.uiState
+        .map { it.profileActionInFlight == null }
+        .distinctUntilChanged()
+    }
+  val isAddEnabled by isAddEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
+
+  FloatingNavBar(
+    selectedTab = selectedTab,
+    onSelectTab = onSelectTab,
+    monitorActiveDot = isOverlayRunning,
+    bypassActiveDot = isBypassActive,
+    showAddFab = selectedTab == TopLevelTab.HOME,
+    addFabEnabled = isAddEnabled,
+    onAddClick = onAddProfile,
+    modifier = modifier,
   )
 }
 

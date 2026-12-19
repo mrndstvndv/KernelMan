@@ -6,6 +6,8 @@ import com.example.kernelman.cpu.CpuException
 import com.example.kernelman.cpu.RootShell
 import com.example.kernelman.cpu.ShellResult
 import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 object ThermalApi {
   private const val tag = "ThermalApi"
@@ -100,16 +102,18 @@ object ThermalApi {
   """.trimIndent()
 
   suspend fun readSnapshot(): ThermalSnapshot =
-    try {
-      val result = runRoot(batchedTelemetryCommand)
-      ensureSuccess(result)
-      parseSnapshot(result.stdout)
-    } catch (exception: ThermalException) {
-      Log.e(tag, "readSnapshot() failed error=${exception.error.summary}", exception)
-      throw exception
-    } catch (throwable: Throwable) {
-      Log.e(tag, "readSnapshot() failed", throwable)
-      throw ThermalException(ThermalError.Unknown(throwable), throwable)
+    withContext(Dispatchers.Default) {
+      try {
+        val result = runRoot(batchedTelemetryCommand)
+        ensureSuccess(result)
+        parseSnapshot(result.stdout)
+      } catch (exception: ThermalException) {
+        Log.e(tag, "readSnapshot() failed error=${exception.error.summary}", exception)
+        throw exception
+      } catch (throwable: Throwable) {
+        Log.e(tag, "readSnapshot() failed", throwable)
+        throw ThermalException(ThermalError.Unknown(throwable), throwable)
+      }
     }
 
   internal fun parseSnapshot(

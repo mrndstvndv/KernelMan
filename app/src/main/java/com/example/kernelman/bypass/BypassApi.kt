@@ -7,6 +7,8 @@ import com.example.kernelman.cpu.RootShell
 import com.example.kernelman.cpu.ShellResult
 import java.util.Locale
 import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 object BypassApi {
@@ -57,22 +59,24 @@ object BypassApi {
     return true
   }
 
-  suspend fun fetchStatus(useModuleCli: Boolean): BypassStatus {
-    if (useModuleCli) {
-      val result = runRoot("/system/bin/sh $BYPASSCTL_PATH json")
-      if (result.exitCode == 0 && result.stdout.trim().startsWith("{")) {
-        return parseStatusJson(result.stdout)
+  suspend fun fetchStatus(useModuleCli: Boolean): BypassStatus =
+    withContext(Dispatchers.Default) {
+      if (useModuleCli) {
+        val result = runRoot("/system/bin/sh $BYPASSCTL_PATH json")
+        if (result.exitCode == 0 && result.stdout.trim().startsWith("{")) {
+          return@withContext parseStatusJson(result.stdout)
+        }
+        Log.w(tag, "bypassctl json unavailable (exit=${result.exitCode}, stderr=${result.stderr}); falling back to sysfs")
       }
-      Log.w(tag, "bypassctl json unavailable (exit=${result.exitCode}, stderr=${result.stderr}); falling back to sysfs")
+      fetchFallbackStatus()
     }
-    return fetchFallbackStatus()
-  }
 
-  suspend fun fetchFallbackStatus(): BypassStatus {
-    val result = runRoot(fallbackTelemetryCommand)
-    ensureSuccess(result)
-    return parseFallbackSysfs(result.stdout)
-  }
+  suspend fun fetchFallbackStatus(): BypassStatus =
+    withContext(Dispatchers.Default) {
+      val result = runRoot(fallbackTelemetryCommand)
+      ensureSuccess(result)
+      parseFallbackSysfs(result.stdout)
+    }
 
   suspend fun setManualBypass(enabled: Boolean): String {
     val arg = if (enabled) "on" else "off"

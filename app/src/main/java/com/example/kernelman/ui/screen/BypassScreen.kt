@@ -110,6 +110,7 @@ import com.example.kernelman.ui.theme.StatusGreenContainerDark
 import com.example.kernelman.ui.theme.StatusGreenContainerLight
 import com.example.kernelman.ui.theme.tabular
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -1523,6 +1524,8 @@ private fun AppPickerBottomSheet(
   }
 }
 
+private val AppIconCache = ConcurrentHashMap<String, ImageBitmap>()
+
 @Composable
 private fun AppIconAvatar(
   packageName: String,
@@ -1530,15 +1533,24 @@ private fun AppIconAvatar(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val cached = AppIconCache[packageName]
   val iconBitmap by
-    produceState<ImageBitmap?>(initialValue = null, key1 = packageName) {
-      value =
-        withContext(Dispatchers.IO) {
-          runCatching {
-            val drawable = context.packageManager.getApplicationIcon(packageName)
-            drawable.toBitmap(width = 72, height = 72).asImageBitmap()
-          }.getOrNull()
+    produceState<ImageBitmap?>(initialValue = cached, key1 = packageName) {
+      if (cached != null) {
+        value = cached
+      } else {
+        val decoded =
+          withContext(Dispatchers.IO) {
+            runCatching {
+              val drawable = context.packageManager.getApplicationIcon(packageName)
+              drawable.toBitmap(width = 72, height = 72).asImageBitmap()
+            }.getOrNull()
+          }
+        if (decoded != null) {
+          AppIconCache[packageName] = decoded
         }
+        value = decoded
+      }
     }
 
   val bmp = iconBitmap

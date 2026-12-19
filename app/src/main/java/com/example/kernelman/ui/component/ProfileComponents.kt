@@ -266,13 +266,14 @@ fun ProfileCard(
       }
     }
 
+    val updatedLabel = remember(profile.updatedAtEpochMs) { formatRelativeTime(profile.updatedAtEpochMs) }
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
       Text(
-        text = "Updated ${formatRelativeTime(profile.updatedAtEpochMs)}",
+        text = "Updated $updatedLabel",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )

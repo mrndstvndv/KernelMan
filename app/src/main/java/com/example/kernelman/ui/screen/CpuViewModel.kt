@@ -18,6 +18,7 @@ import com.example.kernelman.profile.KernelProfileApplier
 import com.example.kernelman.profile.KernelProfileSnapshot
 import com.example.kernelman.profile.buildProfileSnapshot
 import com.example.kernelman.profile.toKernelProfileErrorMessage
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,17 +101,32 @@ class CpuViewModel(application: Application) : AndroidViewModel(application) {
   private val mutableProfileSavedEvents = MutableSharedFlow<Unit>()
   val profileSavedEvents: SharedFlow<Unit> = mutableProfileSavedEvents.asSharedFlow()
 
+  private var frequencyPollingJob: Job? = null
+
   init {
     Log.d(tag, "init")
     observeProfiles()
     viewModelScope.launch {
       refreshPolicies()
-      while (isActive) {
-        delay(refreshIntervalMs)
-        val state = uiState.value
-        if (state.savingCpuPolicyName != null || state.savingGpuPolicyName != null || state.profileActionInFlight != null) continue
-        refreshCurrentFrequencies()
-      }
+    }
+  }
+
+  fun setFrequencyPollingActive(active: Boolean) {
+    if (active) {
+      if (frequencyPollingJob?.isActive == true) return
+      frequencyPollingJob =
+        viewModelScope.launch {
+          while (isActive) {
+            val state = uiState.value
+            if (state.savingCpuPolicyName == null && state.savingGpuPolicyName == null && state.profileActionInFlight == null) {
+              refreshCurrentFrequencies()
+            }
+            delay(refreshIntervalMs)
+          }
+        }
+    } else {
+      frequencyPollingJob?.cancel()
+      frequencyPollingJob = null
     }
   }
 
