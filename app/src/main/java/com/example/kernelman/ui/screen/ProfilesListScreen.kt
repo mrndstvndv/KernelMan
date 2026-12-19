@@ -10,8 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -36,6 +39,7 @@ import com.example.kernelman.ui.component.ProfileDialogHost
 @Composable
 fun ProfilesListScreen(
   onOpenLiveStats: () -> Unit,
+  onOpenBypassCharging: () -> Unit,
   onOpenSettings: () -> Unit,
   onAddProfile: () -> Unit,
   onEditProfile: (String) -> Unit,
@@ -55,6 +59,7 @@ fun ProfilesListScreen(
     state = state,
     snackbarHostState = snackbarHostState,
     onOpenLiveStats = onOpenLiveStats,
+    onOpenBypassCharging = onOpenBypassCharging,
     onOpenSettings = onOpenSettings,
     onAddProfile = onAddProfile,
     onEditProfile = onEditProfile,
@@ -76,6 +81,7 @@ internal fun ProfilesListScreen(
   state: CpuScreenState,
   snackbarHostState: SnackbarHostState,
   onOpenLiveStats: () -> Unit,
+  onOpenBypassCharging: () -> Unit,
   onOpenSettings: () -> Unit,
   onAddProfile: () -> Unit,
   onEditProfile: (String) -> Unit,
@@ -129,6 +135,45 @@ internal fun ProfilesListScreen(
         modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
+        item {
+          Card(
+            onClick = { if (state.profileActionInFlight == null) onOpenBypassCharging() },
+            modifier = Modifier.fillMaxWidth(),
+            colors =
+              CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+              ),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Text(
+                  text = "Bypass Charging",
+                  style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                  text = "Passthrough power, charge limits & auto game bypass",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                )
+              }
+              FilledTonalButton(
+                onClick = onOpenBypassCharging,
+                enabled = state.profileActionInFlight == null,
+              ) {
+                Text(text = "Open")
+              }
+            }
+          }
+        }
+
         state.errorMessage?.let { errorMessage ->
           item { ErrorCard(errorMessage) }
         }

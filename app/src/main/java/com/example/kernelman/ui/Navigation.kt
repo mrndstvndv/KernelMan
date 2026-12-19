@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
+import com.example.kernelman.ui.screen.BypassScreen
 import com.example.kernelman.ui.screen.CpuScreen
 import com.example.kernelman.ui.screen.ProfilesListScreen
 import com.example.kernelman.ui.screen.SettingsScreen
@@ -26,6 +27,7 @@ fun MainNavigation() {
         entry<Main> {
           ProfilesListScreen(
             onOpenLiveStats = { backStack.add(Thermal) },
+            onOpenBypassCharging = { backStack.add(BypassCharging) },
             onOpenSettings = { backStack.add(Settings) },
             onAddProfile = { backStack.add(ConfigureProfile(profileId = null)) },
             onEditProfile = { profileId -> backStack.add(ConfigureProfile(profileId = profileId)) },
@@ -47,6 +49,12 @@ fun MainNavigation() {
         }
         entry<Thermal> {
           ThermalScreen(
+            onBack = { backStack.removeLastOrNull() },
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
+        entry<BypassCharging> {
+          BypassScreen(
             onBack = { backStack.removeLastOrNull() },
             modifier = Modifier.fillMaxSize(),
           )

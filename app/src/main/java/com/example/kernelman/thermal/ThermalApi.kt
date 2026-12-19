@@ -61,13 +61,15 @@ object ThermalApi {
     fi
 
     if [ -d /sys/class/power_supply/battery ]; then
-      bcap=""; bstat=""; bvolt=""; bcurr=""; btemp=""
+      bcap=""; bstat=""; bvolt=""; bcurr=""; btemp=""; bfcc=""; uon=""
       read -r bcap < /sys/class/power_supply/battery/capacity 2>/dev/null
       read -r bstat < /sys/class/power_supply/battery/status 2>/dev/null
       read -r bvolt < /sys/class/power_supply/battery/voltage_now 2>/dev/null
       read -r bcurr < /sys/class/power_supply/battery/current_now 2>/dev/null
       read -r btemp < /sys/class/power_supply/battery/temp 2>/dev/null
-      echo "BAT|${'$'}bcap|${'$'}bstat|${'$'}bvolt|${'$'}bcurr|${'$'}btemp"
+      read -r bfcc < /sys/class/power_supply/battery/constant_charge_current 2>/dev/null
+      read -r uon < /sys/class/power_supply/usb/online 2>/dev/null
+      echo "BAT|${'$'}bcap|${'$'}bstat|${'$'}bvolt|${'$'}bcurr|${'$'}btemp|${'$'}bfcc|${'$'}uon"
     fi
 
     for tz in /sys/class/thermal/thermal_zone*; do
@@ -308,8 +310,9 @@ object ThermalApi {
     val capacity = parts[1].trim().toIntOrNull()
     val status = parts[2].trim().ifBlank { null }
     val voltageVolts = parts[3].trim().toLongOrNull()?.let { it / 1_000_000.0 }
+    val rawCurrentUa = parts[4].trim().toLongOrNull()
     val currentAmps =
-      parts[4].trim().toLongOrNull()?.let { raw ->
+      rawCurrentUa?.let { raw ->
         if (abs(raw) < 20_000L) raw / 1_000.0 else raw / 1_000_000.0
       }
     val powerWatts =
@@ -325,6 +328,8 @@ object ThermalApi {
         null
       }
     val tempCelsius = parts[5].trim().toLongOrNull()?.let { it / 10.0 }
+    val constantChargeCurrentUa = parts.getOrNull(6)?.trim()?.toLongOrNull()
+    val usbOnline = parts.getOrNull(7)?.trim()?.toIntOrNull()?.let { it == 1 }
 
     return BatteryLiveStat(
       capacityPercent = capacity,
@@ -333,6 +338,9 @@ object ThermalApi {
       currentAmps = currentAmps,
       powerWatts = powerWatts,
       tempCelsius = tempCelsius,
+      usbOnline = usbOnline,
+      constantChargeCurrentUa = constantChargeCurrentUa,
+      rawCurrentUa = rawCurrentUa,
     )
   }
 

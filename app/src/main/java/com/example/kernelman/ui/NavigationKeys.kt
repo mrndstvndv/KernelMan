@@ -9,5 +9,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object Thermal : NavKey
 
+@Serializable data object BypassCharging : NavKey
+
 @Serializable data class ConfigureProfile(val profileId: String? = null) : NavKey
 

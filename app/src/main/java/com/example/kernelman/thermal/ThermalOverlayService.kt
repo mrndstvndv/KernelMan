@@ -570,6 +570,39 @@ private fun resolveOverlayEntries(
             color = Color.White,
           )
         }
+      OverlayMetricItem.BYPASS_STATUS ->
+        snapshot.battery?.let { bat ->
+          val currentMa = bat.rawCurrentUa?.div(1_000L)
+          val fccUa = bat.constantChargeCurrentUa
+          val usbOnline = bat.usbOnline == true
+          val isBypass = usbOnline && fccUa != null && fccUa <= 500_000L
+          val formattedCurrent =
+            when {
+              currentMa == null -> "—"
+              abs(currentMa) >= 1_000L -> String.format(Locale.US, "%+.1fA", currentMa / 1_000.0)
+              else -> "${currentMa}mA"
+            }
+          when {
+            isBypass ->
+              ResolvedOverlayEntry(
+                icon = OverlayIconType.POWER,
+                value = "BYP ${currentMa ?: 0}mA",
+                color = Color(0xFF4ADE80),
+              )
+            usbOnline ->
+              ResolvedOverlayEntry(
+                icon = OverlayIconType.POWER,
+                value = formattedCurrent,
+                color = Color(0xFF60A5FA),
+              )
+            else ->
+              ResolvedOverlayEntry(
+                icon = OverlayIconType.POWER,
+                value = formattedCurrent,
+                color = Color(0xFFB0BEC5),
+              )
+          }
+        }
     }
   }
 }

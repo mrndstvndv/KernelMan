@@ -33,6 +33,7 @@ enum class OverlayMetricItem(
   BOARD_TEMP("BRD", "Board / Skin"),
   BATTERY_WATTS("PWR", "Battery Watts"),
   BATTERY_PERCENT("BATT", "Battery %"),
+  BYPASS_STATUS("BYP", "Bypass Status"),
 }
 
 val DefaultOverlayItems: List<OverlayMetricItem> =

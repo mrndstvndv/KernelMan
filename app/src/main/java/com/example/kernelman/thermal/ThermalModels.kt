@@ -114,6 +114,9 @@ data class BatteryLiveStat(
   val currentAmps: Double?,
   val powerWatts: Double?,
   val tempCelsius: Double?,
+  val usbOnline: Boolean? = null,
+  val constantChargeCurrentUa: Long? = null,
+  val rawCurrentUa: Long? = null,
 )
 
 data class ThermalSnapshot(
