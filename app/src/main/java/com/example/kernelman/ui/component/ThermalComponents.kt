@@ -662,6 +662,7 @@ fun OverlayControlCard(
   onToggleItem: (OverlayMetricItem) -> Unit,
   onTextSizeChanged: (Float) -> Unit,
   onResetItems: () -> Unit,
+  onAddQuickSettingsTile: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   var customizeExpanded by remember { mutableStateOf(false) }
@@ -715,9 +716,19 @@ fun OverlayControlCard(
               .clickable { customizeExpanded = !customizeExpanded }
               .padding(vertical = 4.dp),
         )
-        if (customizeExpanded && (selectedItems != DefaultOverlayItems || textSizeSp != DefaultOverlayTextSizeSp)) {
-          TextButton(onClick = onResetItems) {
-            Text(text = "Reset")
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          if (customizeExpanded && (selectedItems != DefaultOverlayItems || textSizeSp != DefaultOverlayTextSizeSp)) {
+            TextButton(onClick = onResetItems) {
+              Text(text = "Reset")
+            }
+          }
+          if (onAddQuickSettingsTile != null) {
+            TextButton(onClick = onAddQuickSettingsTile) {
+              Text(text = "Add QS Tile")
+            }
           }
         }
       }

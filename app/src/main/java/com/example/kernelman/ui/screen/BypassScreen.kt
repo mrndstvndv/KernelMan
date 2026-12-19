@@ -1,8 +1,11 @@
 package com.example.kernelman.ui.screen
 
+import android.app.StatusBarManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -88,6 +91,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.kernelman.bypass.BypassMode
 import com.example.kernelman.bypass.BypassModuleManager
 import com.example.kernelman.bypass.BypassStatus
+import com.example.kernelman.bypass.BypassTileService
 import com.example.kernelman.bypass.BypassUiState
 import com.example.kernelman.bypass.InstalledAppInfo
 import com.example.kernelman.bypass.ModuleInstallState
@@ -165,6 +169,24 @@ fun BypassScreen(
     onOpenAppPicker = viewModel::ensureInstalledAppsLoaded,
     onApplySelectedGames = viewModel::applySelectedGamePackages,
     onRefreshLog = viewModel::refreshDaemonLog,
+    onAddQuickSettingsTile =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        {
+          BypassTileService.requestAddTile(context) { resultCode ->
+            val message =
+              when (resultCode) {
+                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "Quick Settings tile added"
+                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "Quick Settings tile already added"
+                else -> null
+              }
+            if (message != null) {
+              Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }
+          }
+        }
+      } else {
+        null
+      },
     modifier = modifier,
   )
 }
@@ -193,6 +215,7 @@ internal fun BypassScreen(
   onOpenAppPicker: () -> Unit,
   onApplySelectedGames: (Set<String>) -> Unit,
   onRefreshLog: () -> Unit,
+  onAddQuickSettingsTile: (() -> Unit)?,
   modifier: Modifier = Modifier,
 ) {
   var showRebootConfirm by remember { mutableStateOf(false) }
@@ -364,6 +387,7 @@ internal fun BypassScreen(
               onUpdateThermalLimits = onUpdateThermalLimits,
               onSelectBypassFcc = onSelectBypassFcc,
               onEmergencyRestore = onEmergencyRestore,
+              onAddQuickSettingsTile = onAddQuickSettingsTile,
             )
           }
 
@@ -819,6 +843,7 @@ private fun BypassModeAndSafetyCard(
   onUpdateThermalLimits: (Int, Int) -> Unit,
   onSelectBypassFcc: (Int) -> Unit,
   onEmergencyRestore: () -> Unit,
+  onAddQuickSettingsTile: (() -> Unit)? = null,
 ) {
   var sliderLimit by remember(status.chargeLimit) { mutableFloatStateOf(status.chargeLimit.coerceIn(50, 95).toFloat()) }
   var showLimitEditor by remember(status.bypassMode) { mutableStateOf(status.bypassMode == BypassMode.LIMIT) }
@@ -835,11 +860,22 @@ private fun BypassModeAndSafetyCard(
       modifier = Modifier.padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Text(
-        text = "Bypass Mode & Safety",
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.SemiBold,
-      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "Bypass Mode & Safety",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+        )
+        if (onAddQuickSettingsTile != null) {
+          TextButton(onClick = onAddQuickSettingsTile) {
+            Text(text = "Add QS Tile")
+          }
+        }
+      }
 
       SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
         BypassMode.entries.forEachIndexed { index, mode ->

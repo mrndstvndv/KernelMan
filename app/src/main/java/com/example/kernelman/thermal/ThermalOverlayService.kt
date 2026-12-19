@@ -117,6 +117,7 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
   override fun onCreate() {
     super.onCreate()
     mutableIsRunning.value = true
+    OverlayTileService.requestListeningState(applicationContext)
 
     startAsForeground()
 
@@ -184,11 +185,18 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
 
     serviceScope.launch {
       OverlayPreferencesRepository(applicationContext).preferences.collect { prefs ->
+        val current = overlayState.value
+        val intervalChanged = prefs.intervalMs != current.intervalMs
         overlayState.value =
-          overlayState.value.copy(
+          current.copy(
             selectedItems = prefs.selectedItems,
             textSizeSp = prefs.textSizeSp,
+            useFahrenheit = prefs.useFahrenheit,
+            intervalMs = prefs.intervalMs,
           )
+        if (intervalChanged && screenInteractive) {
+          startPolling()
+        }
       }
     }
 
@@ -213,8 +221,18 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
 
     if (intent != null) {
       val current = overlayState.value
-      val useFahrenheit = intent.getBooleanExtra(EXTRA_USE_FAHRENHEIT, current.useFahrenheit)
-      val intervalMs = intent.getLongExtra(EXTRA_INTERVAL_MS, current.intervalMs).coerceAtLeast(250L)
+      val useFahrenheit =
+        if (intent.hasExtra(EXTRA_USE_FAHRENHEIT)) {
+          intent.getBooleanExtra(EXTRA_USE_FAHRENHEIT, current.useFahrenheit)
+        } else {
+          current.useFahrenheit
+        }
+      val intervalMs =
+        if (intent.hasExtra(EXTRA_INTERVAL_MS)) {
+          clampOverlayIntervalMs(intent.getLongExtra(EXTRA_INTERVAL_MS, current.intervalMs))
+        } else {
+          current.intervalMs
+        }
       val intervalChanged = intervalMs != current.intervalMs
       overlayState.value = current.copy(useFahrenheit = useFahrenheit, intervalMs = intervalMs)
       if (intervalChanged && screenInteractive) {
@@ -226,6 +244,7 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
 
   override fun onDestroy() {
     mutableIsRunning.value = false
+    OverlayTileService.requestListeningState(applicationContext)
     runCatching { unregisterReceiver(screenReceiver) }
     stopPolling()
     serviceScope.cancel()
@@ -356,6 +375,14 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
 
     private val mutableIsRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = mutableIsRunning.asStateFlow()
+
+    fun start(context: Context) {
+      val intent =
+        Intent(context, ThermalOverlayService::class.java).apply {
+          action = ACTION_START
+        }
+      ContextCompat.startForegroundService(context, intent)
+    }
 
     fun start(
       context: Context,

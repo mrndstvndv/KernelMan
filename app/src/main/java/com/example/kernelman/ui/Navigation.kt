@@ -1,11 +1,10 @@
 package com.example.kernelman.ui
 
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
@@ -16,8 +15,23 @@ import com.example.kernelman.ui.screen.SettingsScreen
 import com.example.kernelman.ui.screen.ThermalScreen
 
 @Composable
-fun MainNavigation() {
-  val backStack = rememberNavBackStack(Main)
+fun MainNavigation(
+  initialDestination: NavKey? = null,
+  pendingDestination: NavKey? = null,
+  navigationEventId: Int = 0,
+) {
+  val backStack =
+    if (initialDestination != null && initialDestination != Main) {
+      rememberNavBackStack(Main, initialDestination)
+    } else {
+      rememberNavBackStack(Main)
+    }
+
+  LaunchedEffect(navigationEventId) {
+    if (navigationEventId > 0 && pendingDestination != null && backStack.lastOrNull() != pendingDestination) {
+      backStack.add(pendingDestination)
+    }
+  }
 
   NavDisplay(
     backStack = backStack,

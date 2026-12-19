@@ -115,11 +115,20 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
   init {
     viewModelScope.launch {
       overlayPrefsRepository.preferences.collect { prefs ->
+        val matchedInterval =
+          RefreshInterval.entries.firstOrNull { it.millis == prefs.intervalMs }
+            ?: mutableUiState.value.refreshInterval
+        val intervalChanged = matchedInterval != mutableUiState.value.refreshInterval
         mutableUiState.update {
           it.copy(
             overlayItems = prefs.selectedItems,
             overlayTextSizeSp = prefs.textSizeSp,
+            useFahrenheit = prefs.useFahrenheit,
+            refreshInterval = matchedInterval,
           )
+        }
+        if (intervalChanged && screenActive && !mutableUiState.value.isPaused) {
+          startPolling()
         }
       }
     }
@@ -166,13 +175,20 @@ class ThermalViewModel(application: Application) : AndroidViewModel(application)
   fun setRefreshInterval(interval: RefreshInterval) {
     if (mutableUiState.value.refreshInterval == interval) return
     mutableUiState.update { it.copy(refreshInterval = interval) }
+    viewModelScope.launch {
+      overlayPrefsRepository.setIntervalMs(interval.millis)
+    }
     if (screenActive && !mutableUiState.value.isPaused) {
       startPolling()
     }
   }
 
   fun toggleUnit() {
-    mutableUiState.update { it.copy(useFahrenheit = !it.useFahrenheit) }
+    val nextUseFahrenheit = !mutableUiState.value.useFahrenheit
+    mutableUiState.update { it.copy(useFahrenheit = nextUseFahrenheit) }
+    viewModelScope.launch {
+      overlayPrefsRepository.setUseFahrenheit(nextUseFahrenheit)
+    }
   }
 
   fun setShowInactiveAndRaw(show: Boolean) {

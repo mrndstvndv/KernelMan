@@ -1,6 +1,7 @@
 package com.example.kernelman.ui.screen
 
 import android.Manifest
+import android.app.StatusBarManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -54,6 +55,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.kernelman.thermal.OverlayMetricItem
+import com.example.kernelman.thermal.OverlayTileService
 import com.example.kernelman.thermal.ThermalCategory
 import com.example.kernelman.thermal.ThermalClassifier
 import com.example.kernelman.thermal.ThermalOverlayService
@@ -227,6 +229,24 @@ fun ThermalScreen(
     onToggleOverlayItem = viewModel::toggleOverlayItem,
     onOverlayTextSizeChanged = viewModel::setOverlayTextSizeSp,
     onResetOverlayItems = viewModel::resetOverlayItems,
+    onAddQuickSettingsTile =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        {
+          OverlayTileService.requestAddTile(context) { resultCode ->
+            val message =
+              when (resultCode) {
+                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "Quick Settings tile added"
+                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "Quick Settings tile already added"
+                else -> null
+              }
+            if (message != null) {
+              Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }
+          }
+        }
+      } else {
+        null
+      },
     onRetry = viewModel::retry,
     modifier = modifier,
   )
@@ -248,6 +268,7 @@ internal fun ThermalScreen(
   onToggleOverlayItem: (OverlayMetricItem) -> Unit,
   onOverlayTextSizeChanged: (Float) -> Unit,
   onResetOverlayItems: () -> Unit,
+  onAddQuickSettingsTile: (() -> Unit)?,
   onRetry: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -328,6 +349,7 @@ internal fun ThermalScreen(
             onToggleItem = onToggleOverlayItem,
             onTextSizeChanged = onOverlayTextSizeChanged,
             onResetItems = onResetOverlayItems,
+            onAddQuickSettingsTile = onAddQuickSettingsTile,
           )
         }
 

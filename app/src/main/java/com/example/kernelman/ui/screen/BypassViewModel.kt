@@ -13,6 +13,7 @@ import com.example.kernelman.bypass.BypassError
 import com.example.kernelman.bypass.BypassException
 import com.example.kernelman.bypass.BypassMode
 import com.example.kernelman.bypass.BypassModuleManager
+import com.example.kernelman.bypass.BypassTileService
 import com.example.kernelman.bypass.BypassUiState
 import com.example.kernelman.bypass.InstalledAppInfo
 import com.example.kernelman.bypass.ModuleInstallState
@@ -137,6 +138,7 @@ class BypassViewModel(application: Application) : AndroidViewModel(application) 
           BypassMode.LIMIT -> BypassApi.setChargeLimit(currentLimit)
         }
       refreshStatusOnly()
+      BypassTileService.requestListeningState(getApplication())
       mutableSnackbarMessages.tryEmit(msg)
     }
   }
@@ -145,6 +147,7 @@ class BypassViewModel(application: Application) : AndroidViewModel(application) 
     runAction {
       val msg = BypassApi.setChargeLimit(limitPct.coerceIn(50, 95))
       refreshStatusOnly()
+      BypassTileService.requestListeningState(getApplication())
       mutableSnackbarMessages.tryEmit(msg)
     }
   }
@@ -190,6 +193,7 @@ class BypassViewModel(application: Application) : AndroidViewModel(application) 
     runAction {
       val msg = BypassApi.emergencyRestore()
       refreshStatusOnly()
+      BypassTileService.requestListeningState(getApplication())
       mutableSnackbarMessages.tryEmit(msg)
     }
   }
@@ -199,6 +203,7 @@ class BypassViewModel(application: Application) : AndroidViewModel(application) 
     runAction {
       val msg = if (running) BypassApi.stopDaemon() else BypassApi.startDaemon()
       refreshStatusOnly()
+      BypassTileService.requestListeningState(getApplication())
       mutableSnackbarMessages.tryEmit(msg)
     }
   }
@@ -207,6 +212,7 @@ class BypassViewModel(application: Application) : AndroidViewModel(application) 
     runAction {
       val msg = BypassApi.setAutoGameBypass(enabled)
       refreshStatusOnly()
+      BypassTileService.requestListeningState(getApplication())
       mutableSnackbarMessages.tryEmit(msg)
     }
   }

@@ -2,9 +2,11 @@ package com.example.kernelman.thermal
 
 import android.content.Context
 import android.util.Log
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.IOException
@@ -15,9 +17,14 @@ import kotlinx.coroutines.flow.map
 const val DefaultOverlayTextSizeSp = 11f
 const val MinOverlayTextSizeSp = 8f
 const val MaxOverlayTextSizeSp = 20f
+const val DefaultOverlayIntervalMs = 1_000L
+const val MinOverlayIntervalMs = 250L
 
 fun clampOverlayTextSizeSp(sizeSp: Float): Float =
   sizeSp.coerceIn(MinOverlayTextSizeSp, MaxOverlayTextSizeSp)
+
+fun clampOverlayIntervalMs(intervalMs: Long): Long =
+  intervalMs.coerceAtLeast(MinOverlayIntervalMs)
 
 enum class OverlayMetricItem(
   val shortLabel: String,
@@ -48,6 +55,8 @@ val DefaultOverlayItems: List<OverlayMetricItem> =
 data class OverlayPreferences(
   val selectedItems: List<OverlayMetricItem> = DefaultOverlayItems,
   val textSizeSp: Float = DefaultOverlayTextSizeSp,
+  val useFahrenheit: Boolean = false,
+  val intervalMs: Long = DefaultOverlayIntervalMs,
 )
 
 fun encodeOverlayItems(items: List<OverlayMetricItem>): String =
@@ -73,6 +82,8 @@ class OverlayPreferencesRepository(private val context: Context) {
     const val tag = "OverlayPrefsRepo"
     val selectedItemsKey = stringPreferencesKey("overlay_selected_items")
     val textSizeSpKey = floatPreferencesKey("overlay_text_size_sp")
+    val useFahrenheitKey = booleanPreferencesKey("overlay_use_fahrenheit")
+    val intervalMsKey = longPreferencesKey("overlay_interval_ms")
   }
 
   val preferences: Flow<OverlayPreferences> =
@@ -88,6 +99,8 @@ class OverlayPreferencesRepository(private val context: Context) {
         OverlayPreferences(
           selectedItems = decodeOverlayItems(prefs[selectedItemsKey]),
           textSizeSp = clampOverlayTextSizeSp(prefs[textSizeSpKey] ?: DefaultOverlayTextSizeSp),
+          useFahrenheit = prefs[useFahrenheitKey] ?: false,
+          intervalMs = clampOverlayIntervalMs(prefs[intervalMsKey] ?: DefaultOverlayIntervalMs),
         )
       }
 
@@ -110,6 +123,18 @@ class OverlayPreferencesRepository(private val context: Context) {
   suspend fun setTextSizeSp(sizeSp: Float) {
     context.thermalOverlayDataStore.edit { prefs ->
       prefs[textSizeSpKey] = clampOverlayTextSizeSp(sizeSp)
+    }
+  }
+
+  suspend fun setUseFahrenheit(useFahrenheit: Boolean) {
+    context.thermalOverlayDataStore.edit { prefs ->
+      prefs[useFahrenheitKey] = useFahrenheit
+    }
+  }
+
+  suspend fun setIntervalMs(intervalMs: Long) {
+    context.thermalOverlayDataStore.edit { prefs ->
+      prefs[intervalMsKey] = clampOverlayIntervalMs(intervalMs)
     }
   }
 

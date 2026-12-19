@@ -1,3 +1,15 @@
 <resources>
     <string name="app_name">KernelMan</string>
+    <string name="qs_overlay_tile_label">Overlay</string>
+    <string name="qs_overlay_tile_subtitle_on">On</string>
+    <string name="qs_overlay_tile_subtitle_off">Off</string>
+    <string name="qs_overlay_tile_subtitle_permission">Needs permission</string>
+    <string name="qs_bypass_tile_label">Bypass Charging</string>
+    <string name="qs_bypass_tile_subtitle_off">Off</string>
+    <string name="qs_bypass_tile_subtitle_auto">Auto</string>
+    <string name="qs_bypass_tile_subtitle_auto_active">Auto · Active</string>
+    <string name="qs_bypass_tile_subtitle_manual">Manual</string>
+    <string name="qs_bypass_tile_subtitle_manual_active">Manual · Active</string>
+    <string name="qs_bypass_tile_subtitle_unavailable">Not installed</string>
 </resources>
+
