@@ -13,39 +13,55 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -64,13 +80,23 @@ import com.example.kernelman.ui.component.BatteryBoardLiveCard
 import com.example.kernelman.ui.component.CpuLiveCard
 import com.example.kernelman.ui.component.ErrorCard
 import com.example.kernelman.ui.component.GpuLiveCard
+import com.example.kernelman.ui.component.KernelCard
+import com.example.kernelman.ui.component.KernelIcons
+import com.example.kernelman.ui.component.KernelTokens
 import com.example.kernelman.ui.component.MemoryZramLiveCard
 import com.example.kernelman.ui.component.OverlayControlCard
+import com.example.kernelman.ui.component.SectionLabel
 import com.example.kernelman.ui.component.ThermalSensorRow
+import com.example.kernelman.ui.theme.tabular
+
+private enum class MonitorSubTab(val label: String) {
+  OVERVIEW("Overlay & Live"),
+  SENSORS("Sensors"),
+}
 
 @Composable
 fun ThermalScreen(
-  onBack: () -> Unit,
+  isActiveTab: Boolean = true,
   modifier: Modifier = Modifier,
   viewModel: ThermalViewModel = viewModel(),
 ) {
@@ -81,6 +107,9 @@ fun ThermalScreen(
 
   var pendingOverlayStart by remember { mutableStateOf(false) }
   var showOverlayPermissionDialog by remember { mutableStateOf(false) }
+  var isLifecycleStarted by remember {
+    mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+  }
 
   fun hasNotificationPermission(): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -126,23 +155,25 @@ fun ThermalScreen(
       }
     }
 
-  DisposableEffect(lifecycleOwner, viewModel) {
+  DisposableEffect(lifecycleOwner) {
     val observer =
       LifecycleEventObserver { _, event ->
         when (event) {
-          Lifecycle.Event.ON_START -> viewModel.setScreenActive(true)
-          Lifecycle.Event.ON_STOP -> viewModel.setScreenActive(false)
+          Lifecycle.Event.ON_START -> isLifecycleStarted = true
+          Lifecycle.Event.ON_STOP -> isLifecycleStarted = false
           else -> Unit
         }
       }
     lifecycleOwner.lifecycle.addObserver(observer)
-    if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-      viewModel.setScreenActive(true)
-    }
+    isLifecycleStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
     onDispose {
       lifecycleOwner.lifecycle.removeObserver(observer)
       viewModel.setScreenActive(false)
     }
+  }
+
+  LaunchedEffect(isLifecycleStarted, isActiveTab, viewModel) {
+    viewModel.setScreenActive(isLifecycleStarted && isActiveTab)
   }
 
   if (showOverlayPermissionDialog) {
@@ -152,9 +183,13 @@ fun ThermalScreen(
         pendingOverlayStart = false
       },
       title = { Text(text = "Screen Overlay Permission Needed") },
-      text = { Text(text = "Enable 'Display over other apps' from System Settings to float live temperatures over other apps.") },
+      text = {
+        Text(
+          text = "Enable 'Display over other apps' from System Settings to float live temperatures over other apps.",
+        )
+      },
       confirmButton = {
-        TextButton(
+        Button(
           onClick = {
             showOverlayPermissionDialog = false
             val intent =
@@ -184,7 +219,6 @@ fun ThermalScreen(
   ThermalScreen(
     state = state,
     isOverlayRunning = isOverlayRunning,
-    onBack = onBack,
     onTogglePause = viewModel::togglePause,
     onSelectInterval = { interval ->
       viewModel.setRefreshInterval(interval)
@@ -257,7 +291,6 @@ fun ThermalScreen(
 internal fun ThermalScreen(
   state: ThermalUiState,
   isOverlayRunning: Boolean,
-  onBack: () -> Unit,
   onTogglePause: () -> Unit,
   onSelectInterval: (RefreshInterval) -> Unit,
   onToggleUnit: () -> Unit,
@@ -273,20 +306,51 @@ internal fun ThermalScreen(
   modifier: Modifier = Modifier,
 ) {
   var intervalMenuExpanded by remember { mutableStateOf(false) }
+  var activeSubTab by rememberSaveable { mutableStateOf(MonitorSubTab.OVERVIEW) }
+  val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
+  val throttlingDevices =
+    remember(state.snapshot.coolingDevices) {
+      ThermalClassifier.activeThrottlingDevices(state.snapshot.coolingDevices)
+    }
+  val filteredSensors =
+    remember(
+      state.snapshot.sensors,
+      state.showInactiveAndRaw,
+      state.selectedCategory,
+      state.searchQuery,
+    ) {
+      state.filteredSensors
+    }
 
   Scaffold(
-    modifier = modifier,
+    modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+    contentWindowInsets = WindowInsets.statusBars,
     topBar = {
       TopAppBar(
-        title = { Text(text = "Live Stats") },
-        navigationIcon = { TextButton(onClick = onBack) { Text(text = "Back") } },
+        title = {
+          Text(
+            text = "Monitor",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+          )
+        },
         actions = {
-          TextButton(onClick = onTogglePause) {
-            Text(text = if (state.isPaused) "Resume" else "Pause")
-          }
+          // Interval pill
           Box {
-            TextButton(onClick = { intervalMenuExpanded = true }) {
-              Text(text = state.refreshInterval.label)
+            Surface(
+              onClick = { intervalMenuExpanded = true },
+              shape = CircleShape,
+              color = MaterialTheme.colorScheme.surfaceContainerHigh,
+              contentColor = MaterialTheme.colorScheme.onSurface,
+              modifier = Modifier.padding(end = 6.dp),
+            ) {
+              Text(
+                text = state.refreshInterval.label,
+                style = MaterialTheme.typography.labelMedium.tabular(),
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+              )
             }
             DropdownMenu(
               expanded = intervalMenuExpanded,
@@ -303,16 +367,44 @@ internal fun ThermalScreen(
               }
             }
           }
-          OutlinedButton(
+
+          // Temperature unit pill
+          Surface(
             onClick = onToggleUnit,
-            modifier = Modifier.padding(end = 8.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(end = 6.dp),
           ) {
-            Text(text = if (state.useFahrenheit) "°F" else "°C")
+            Text(
+              text = if (state.useFahrenheit) "°F" else "°C",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            )
+          }
+
+          // Pause / Resume icon button
+          FilledTonalIconButton(
+            onClick = onTogglePause,
+            modifier = Modifier.padding(end = 8.dp).size(36.dp),
+          ) {
+            Icon(
+              imageVector = if (state.isPaused) KernelIcons.Play else KernelIcons.Pause,
+              contentDescription = if (state.isPaused) "Resume live polling" else "Pause live polling",
+              modifier = Modifier.size(18.dp),
+            )
           }
         },
+        colors =
+          TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+          ),
+        scrollBehavior = scrollBehavior,
       )
     },
-    containerColor = MaterialTheme.colorScheme.background,
+    containerColor = MaterialTheme.colorScheme.surface,
   ) { innerPadding ->
     if (state.isLoading && state.snapshot.timestampMs == 0L) {
       Box(
@@ -322,39 +414,38 @@ internal fun ThermalScreen(
         CircularProgressIndicator()
       }
     } else {
-      val throttlingDevices =
-        remember(state.snapshot.coolingDevices) {
-          ThermalClassifier.activeThrottlingDevices(state.snapshot.coolingDevices)
-        }
-      val filteredSensors =
-        remember(
-          state.snapshot.sensors,
-          state.showInactiveAndRaw,
-          state.selectedCategory,
-          state.searchQuery,
-        ) {
-          state.filteredSensors
-        }
-
       LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize().padding(innerPadding),
+        contentPadding =
+          PaddingValues(
+            start = KernelTokens.ScreenHorizontalPadding,
+            end = KernelTokens.ScreenHorizontalPadding,
+            top = 8.dp,
+            bottom = KernelTokens.FloatingNavClearance,
+          ),
+        verticalArrangement = Arrangement.spacedBy(KernelTokens.CardGap),
       ) {
-        item {
-          OverlayControlCard(
-            isRunning = isOverlayRunning,
-            selectedItems = state.overlayItems,
-            textSizeSp = state.overlayTextSizeSp,
-            onToggle = onToggleOverlay,
-            onToggleItem = onToggleOverlayItem,
-            onTextSizeChanged = onOverlayTextSizeChanged,
-            onResetItems = onResetOverlayItems,
-            onAddQuickSettingsTile = onAddQuickSettingsTile,
-          )
+        item(key = "monitor_subtab_switcher") {
+          SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            MonitorSubTab.entries.forEachIndexed { index, subTab ->
+              val label =
+                if (subTab == MonitorSubTab.SENSORS && state.snapshot.timestampMs > 0L) {
+                  "Sensors (${filteredSensors.size})"
+                } else {
+                  subTab.label
+                }
+              SegmentedButton(
+                selected = activeSubTab == subTab,
+                onClick = { activeSubTab = subTab },
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = MonitorSubTab.entries.size),
+                label = { Text(text = label, maxLines = 1) },
+              )
+            }
+          }
         }
 
         state.errorMessage?.let { errorMessage ->
-          item {
+          item(key = "monitor_error") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
               ErrorCard(message = errorMessage)
               Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
@@ -364,83 +455,100 @@ internal fun ThermalScreen(
           }
         }
 
-        if (state.snapshot.timestampMs > 0L) {
-          item {
-            CpuLiveCard(
-              cpuUsagePercent = state.cpuUsagePercent,
-              clusters = state.snapshot.cpuClusters,
-              cpuSummary = state.snapshot.summary.cpu,
-              usageSparkline = state.sparklines.cpuUsage,
-              useFahrenheit = state.useFahrenheit,
+        if (activeSubTab == MonitorSubTab.OVERVIEW) {
+          item(key = "overlay_control") {
+            OverlayControlCard(
+              isRunning = isOverlayRunning,
+              selectedItems = state.overlayItems,
+              textSizeSp = state.overlayTextSizeSp,
+              onToggle = onToggleOverlay,
+              onToggleItem = onToggleOverlayItem,
+              onTextSizeChanged = onOverlayTextSizeChanged,
+              onResetItems = onResetOverlayItems,
+              onAddQuickSettingsTile = onAddQuickSettingsTile,
             )
           }
 
-          item {
-            GpuLiveCard(
-              gpu = state.snapshot.gpu,
-              gpuSummary = state.snapshot.summary.gpu,
-              loadSparkline = state.sparklines.gpuLoad,
-              tempSparkline = state.sparklines.gpuTemp,
-              useFahrenheit = state.useFahrenheit,
-            )
-          }
+          if (state.snapshot.timestampMs > 0L) {
+            item(key = "live_section_label") {
+              SectionLabel(
+                title = if (state.isPaused) "Live Telemetry (Paused)" else "Live Telemetry",
+                modifier = Modifier.padding(top = 4.dp),
+              )
+            }
 
-          item {
-            MemoryZramLiveCard(
-              memory = state.snapshot.memory,
-              zram = state.snapshot.zram,
-              ramSparkline = state.sparklines.ramUsedPercent,
-            )
-          }
+            item(key = "cpu_live") {
+              CpuLiveCard(
+                cpuUsagePercent = state.cpuUsagePercent,
+                clusters = state.snapshot.cpuClusters,
+                cpuSummary = state.snapshot.summary.cpu,
+                usageSparkline = state.sparklines.cpuUsage,
+                useFahrenheit = state.useFahrenheit,
+              )
+            }
 
-          item {
-            BatteryBoardLiveCard(
-              battery = state.snapshot.battery,
-              batterySummary = state.snapshot.summary.battery,
-              skinBoardSummary = state.snapshot.summary.skinBoard,
-              batteryTempSparkline = state.sparklines.batteryTemp,
-              useFahrenheit = state.useFahrenheit,
-            )
-          }
+            item(key = "gpu_live") {
+              GpuLiveCard(
+                gpu = state.snapshot.gpu,
+                gpuSummary = state.snapshot.summary.gpu,
+                loadSparkline = state.sparklines.gpuLoad,
+                tempSparkline = state.sparklines.gpuTemp,
+                useFahrenheit = state.useFahrenheit,
+              )
+            }
 
-          if (throttlingDevices.isNotEmpty()) {
-            item {
-              ActiveThrottlingCard(devices = throttlingDevices)
+            item(key = "mem_live") {
+              MemoryZramLiveCard(
+                memory = state.snapshot.memory,
+                zram = state.snapshot.zram,
+                ramSparkline = state.sparklines.ramUsedPercent,
+              )
+            }
+
+            item(key = "batt_live") {
+              BatteryBoardLiveCard(
+                battery = state.snapshot.battery,
+                batterySummary = state.snapshot.summary.battery,
+                skinBoardSummary = state.snapshot.summary.skinBoard,
+                batteryTempSparkline = state.sparklines.batteryTemp,
+                useFahrenheit = state.useFahrenheit,
+              )
+            }
+
+            if (throttlingDevices.isNotEmpty()) {
+              item(key = "active_throttling") {
+                ActiveThrottlingCard(devices = throttlingDevices)
+              }
             }
           }
-
-          item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Text(
-                  text = "All Sensors (${filteredSensors.size})",
-                  style = MaterialTheme.typography.titleMedium,
-                )
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                  Text(
-                    text = "Show inactive & raw",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                  Switch(
-                    checked = state.showInactiveAndRaw,
-                    onCheckedChange = onShowInactiveAndRawChanged,
-                  )
-                }
-              }
-
+        } else {
+          // Sensors tab
+          item(key = "sensor_filters") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
               OutlinedTextField(
                 value = state.searchQuery,
                 onValueChange = onSearchQueryChanged,
-                label = { Text(text = "Search sensors") },
+                placeholder = { Text(text = "Search sensors or zones") },
+                leadingIcon = {
+                  Icon(
+                    imageVector = KernelIcons.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                  )
+                },
+                trailingIcon = {
+                  if (state.searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { onSearchQueryChanged("") }) {
+                      Icon(
+                        imageVector = KernelIcons.Close,
+                        contentDescription = "Clear search",
+                        modifier = Modifier.size(18.dp),
+                      )
+                    }
+                  }
+                },
                 singleLine = true,
+                shape = CircleShape,
                 modifier = Modifier.fillMaxWidth(),
               )
 
@@ -463,33 +571,90 @@ internal fun ThermalScreen(
                   )
                 }
               }
+
+              KernelCard(
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                verticalSpacing = 0.dp,
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                      text = "Include inactive & raw",
+                      style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                      text = "${filteredSensors.size} sensors matching filter",
+                      style = MaterialTheme.typography.bodySmall.tabular(),
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  Switch(
+                    checked = state.showInactiveAndRaw,
+                    onCheckedChange = onShowInactiveAndRawChanged,
+                  )
+                }
+              }
             }
           }
 
           if (filteredSensors.isEmpty()) {
-            item {
-              Box(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                contentAlignment = Alignment.Center,
-              ) {
-                Text(
-                  text = "No matching thermal sensors.",
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            item(key = "no_sensors") {
+              KernelCard(contentPadding = PaddingValues(24.dp)) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                  Text(
+                    text = "No matching thermal sensors.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
               }
             }
           } else {
-            items(items = filteredSensors, key = { "${it.source}:${it.id}" }) { sensor ->
-              ThermalSensorRow(
-                sensor = sensor,
-                useFahrenheit = state.useFahrenheit,
-              )
+            itemsIndexed(
+              items = filteredSensors,
+              key = { _, sensor -> "${sensor.source}:${sensor.id}" },
+            ) { index, sensor ->
+              val isFirst = index == 0
+              val isLast = index == filteredSensors.lastIndex
+              val shape =
+                when {
+                  isFirst && isLast -> RoundedCornerShape(KernelTokens.CardCornerRadius)
+                  isFirst ->
+                    RoundedCornerShape(
+                      topStart = KernelTokens.CardCornerRadius,
+                      topEnd = KernelTokens.CardCornerRadius,
+                      bottomStart = 4.dp,
+                      bottomEnd = 4.dp,
+                    )
+                  isLast ->
+                    RoundedCornerShape(
+                      topStart = 4.dp,
+                      topEnd = 4.dp,
+                      bottomStart = KernelTokens.CardCornerRadius,
+                      bottomEnd = KernelTokens.CardCornerRadius,
+                    )
+                  else -> RoundedCornerShape(4.dp)
+                }
+              Column {
+                ThermalSensorRow(
+                  sensor = sensor,
+                  useFahrenheit = state.useFahrenheit,
+                  shape = shape,
+                )
+                if (!isLast) {
+                  HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                  )
+                }
+              }
             }
           }
         }
-
-        item { Spacer(modifier = Modifier.height(16.dp)) }
       }
     }
   }

@@ -1,0 +1,248 @@
+package com.example.kernelman.ui.component
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+enum class TopLevelTab(
+  val label: String,
+  val selectedIcon: ImageVector,
+  val unselectedIcon: ImageVector,
+) {
+  HOME("Home", KernelIcons.HomeFilled, KernelIcons.HomeOutlined),
+  MONITOR("Monitor", KernelIcons.MonitorFilled, KernelIcons.MonitorOutlined),
+  BYPASS("Bypass", KernelIcons.BypassFilled, KernelIcons.BypassOutlined),
+}
+
+@Composable
+fun FloatingNavBar(
+  selectedTab: TopLevelTab,
+  onSelectTab: (TopLevelTab) -> Unit,
+  modifier: Modifier = Modifier,
+  monitorActiveDot: Boolean = false,
+  bypassActiveDot: Boolean = false,
+  showAddFab: Boolean = false,
+  addFabEnabled: Boolean = true,
+  onAddClick: () -> Unit = {},
+) {
+  val dockHeight = 64.dp
+
+  Box(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .navigationBarsPadding()
+        .padding(horizontal = 18.dp, vertical = 14.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.Center,
+    ) {
+      Surface(
+        modifier =
+          Modifier
+            .weight(1f, fill = false)
+            .widthIn(min = 248.dp, max = 296.dp)
+            .height(dockHeight),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 8.dp,
+        tonalElevation = 4.dp,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(6.dp),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          TopLevelTab.entries.forEach { tab ->
+            val isSelected = tab == selectedTab
+            val showDot =
+              (tab == TopLevelTab.MONITOR && monitorActiveDot) ||
+                (tab == TopLevelTab.BYPASS && bypassActiveDot)
+            FloatingNavBarItem(
+              tab = tab,
+              selected = isSelected,
+              showActiveDot = showDot,
+              onClick = { onSelectTab(tab) },
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
+      }
+
+      AnimatedVisibility(
+        visible = showAddFab,
+        enter =
+          expandHorizontally(
+            animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
+            expandFrom = Alignment.Start,
+          ) +
+            scaleIn(
+              animationSpec = spring(dampingRatio = 0.75f, stiffness = 420f),
+              initialScale = 0.7f,
+            ) +
+            fadeIn(animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+        exit =
+          shrinkHorizontally(
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
+            shrinkTowards = Alignment.Start,
+          ) +
+            scaleOut(
+              animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 800f),
+              targetScale = 0.7f,
+            ) +
+            fadeOut(animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f)),
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Spacer(modifier = Modifier.width(10.dp))
+          Surface(
+            onClick = onAddClick,
+            enabled = addFabEnabled,
+            modifier = Modifier.size(dockHeight),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            shadowElevation = 8.dp,
+            tonalElevation = 4.dp,
+            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = KernelIcons.Add,
+                contentDescription = "New profile",
+                modifier = Modifier.size(26.dp),
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun FloatingNavBarItem(
+  tab: TopLevelTab,
+  selected: Boolean,
+  showActiveDot: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val pillColor by
+    animateColorAsState(
+      targetValue = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+      animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f),
+      label = "navPillColor",
+    )
+  val contentColor by
+    animateColorAsState(
+      targetValue =
+        if (selected) {
+          MaterialTheme.colorScheme.onSecondaryContainer
+        } else {
+          MaterialTheme.colorScheme.onSurfaceVariant
+        },
+      animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1600f),
+      label = "navContentColor",
+    )
+  val horizontalPad by
+    animateDpAsState(
+      targetValue = if (selected) 6.dp else 4.dp,
+      animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
+      label = "navPad",
+    )
+  val interactionSource = remember { MutableInteractionSource() }
+
+  Box(
+    modifier =
+      modifier
+        .height(52.dp)
+        .clip(CircleShape)
+        .background(pillColor)
+        .semantics { this.selected = selected }
+        .clickable(
+          interactionSource = interactionSource,
+          indication = ripple(bounded = true),
+          role = Role.Tab,
+          onClick = onClick,
+        ).padding(horizontal = horizontalPad),
+    contentAlignment = Alignment.Center,
+  ) {
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      Box(contentAlignment = Alignment.TopEnd) {
+        Icon(
+          imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+          contentDescription = null,
+          tint = contentColor,
+          modifier = Modifier.size(22.dp),
+        )
+        if (showActiveDot) {
+          Box(
+            modifier =
+              Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary),
+          )
+        }
+      }
+      Text(
+        text = tab.label,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        color = contentColor,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}

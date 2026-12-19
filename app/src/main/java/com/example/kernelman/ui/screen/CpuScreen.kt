@@ -2,28 +2,31 @@ package com.example.kernelman.ui.screen
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -36,10 +39,12 @@ import com.example.kernelman.profile.GpuProfilePolicy
 import com.example.kernelman.ui.component.CpuPolicyCard
 import com.example.kernelman.ui.component.ErrorCard
 import com.example.kernelman.ui.component.GpuPolicyCard
+import com.example.kernelman.ui.component.KernelIcons
+import com.example.kernelman.ui.component.KernelTokens
 import com.example.kernelman.ui.component.ProfileDialogHost
+import com.example.kernelman.ui.component.SectionLabel
 import com.example.kernelman.ui.component.SupportStatusCard
 import com.example.kernelman.ui.theme.MyApplicationTheme
-import kotlinx.coroutines.flow.collect
 
 @Composable
 fun CpuScreen(
@@ -114,46 +119,77 @@ internal fun CpuScreen(
   modifier: Modifier = Modifier,
 ) {
   val hasDrafts = state.cpuDrafts.isNotEmpty() || state.gpuDrafts.isNotEmpty()
+  val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
   Scaffold(
-    modifier = modifier,
+    modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
     topBar = {
       TopAppBar(
-        title = { Text(text = if (profileId != null) "Edit Profile" else "Configure Profile") },
-        navigationIcon = { TextButton(onClick = onBack) { Text(text = "Back") } },
+        title = {
+          Text(
+            text = if (profileId != null) "Edit Profile" else "New Profile",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+          )
+        },
+        navigationIcon = {
+          IconButton(onClick = onBack) {
+            Icon(
+              imageVector = KernelIcons.ArrowBack,
+              contentDescription = "Back",
+            )
+          }
+        },
         actions = {
-          TextButton(
+          Button(
             onClick = onSaveProfile,
-            enabled = state.profileActionInFlight == null
+            enabled = state.profileActionInFlight == null,
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+            modifier = Modifier.padding(end = 12.dp),
           ) {
             Text(text = "Save")
           }
-        }
+        },
+        colors =
+          TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+          ),
+        scrollBehavior = scrollBehavior,
       )
     },
     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-    containerColor = MaterialTheme.colorScheme.background,
+    containerColor = MaterialTheme.colorScheme.surface,
   ) { innerPadding ->
     if (state.isLoading && state.cpuPolicies.isEmpty() && state.gpuPolicies.isEmpty()) {
       Box(
-        modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxSize().padding(innerPadding),
         contentAlignment = Alignment.Center,
       ) {
         CircularProgressIndicator()
       }
     } else {
       LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize().padding(innerPadding),
+        contentPadding =
+          PaddingValues(
+            start = KernelTokens.ScreenHorizontalPadding,
+            end = KernelTokens.ScreenHorizontalPadding,
+            top = 8.dp,
+            bottom = 28.dp,
+          ),
+        verticalArrangement = Arrangement.spacedBy(KernelTokens.CardGap),
       ) {
         state.errorMessage?.let { errorMessage ->
-          item { ErrorCard(errorMessage) }
+          item(key = "cpu_error") { ErrorCard(errorMessage) }
         }
 
-        item { SectionHeader(title = "CPU policies", subtitle = "Policy-based CPU frequency and governor controls.") }
+        item(key = "cpu_section") { SectionLabel(title = "CPU Policies") }
         if (state.cpuPolicies.isNotEmpty()) {
           items(items = state.cpuPolicies, key = { it.name }) { policy ->
-            val draft = state.cpuDrafts[policy.name] ?: CpuPolicyDraft(policy.scalingMinFreqKhz, policy.scalingMaxFreqKhz, policy.governor)
+            val draft =
+              state.cpuDrafts[policy.name]
+                ?: CpuPolicyDraft(policy.scalingMinFreqKhz, policy.scalingMaxFreqKhz, policy.governor)
             CpuPolicyCard(
               policy = policy,
               draft = draft,
@@ -162,19 +198,24 @@ internal fun CpuScreen(
               onMinSelected = { onMinSelected(policy.name, it) },
               onMaxSelected = { onMaxSelected(policy.name, it) },
               onGovernorSelected = { onGovernorSelected(policy.name, it) },
-              onSave = null, // Disable individual saves
+              onSave = null,
             )
           }
         } else {
-          item {
+          item(key = "cpu_unsupported") {
             SupportStatusCard(
-              title = "Feature not supported on your device",
+              title = "CPU controls unavailable",
               message = state.cpuSupportMessage ?: "KernelMan could not find a supported CPU policy interface.",
             )
           }
         }
 
-        item { SectionHeader(title = "GPU controls", subtitle = "KGSL/devfreq GPU frequency, governor, and default power-level controls.") }
+        item(key = "gpu_section") {
+          SectionLabel(
+            title = "GPU Controls",
+            modifier = Modifier.padding(top = 4.dp),
+          )
+        }
         if (state.gpuPolicies.isNotEmpty()) {
           items(items = state.gpuPolicies, key = { it.name }) { policy ->
             val draft =
@@ -194,13 +235,13 @@ internal fun CpuScreen(
               onMaxSelected = { onGpuMaxSelected(policy.name, it) },
               onGovernorSelected = { onGpuGovernorSelected(policy.name, it) },
               onDefaultPowerLevelSelected = { onGpuDefaultPowerLevelSelected(policy.name, it) },
-              onSave = null, // Disable individual saves
+              onSave = null,
             )
           }
         } else {
-          item {
+          item(key = "gpu_unsupported") {
             SupportStatusCard(
-              title = "Feature not supported on your device",
+              title = "GPU controls unavailable",
               message = state.gpuSupportMessage ?: "KernelMan could not find a supported KGSL/devfreq GPU interface.",
             )
           }
@@ -222,14 +263,6 @@ internal fun CpuScreen(
     onConfirmDelete = {},
     onConfirmApply = {},
   )
-}
-
-@Composable
-private fun SectionHeader(title: String, subtitle: String) {
-  Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-    Text(text = title, style = MaterialTheme.typography.titleMedium)
-    Text(text = subtitle, style = MaterialTheme.typography.bodySmall)
-  }
 }
 
 private val previewCpuPolicies =
@@ -288,36 +321,13 @@ private val previewProfiles =
     ),
   )
 
-@Composable
-private fun PreviewCpuScreen(state: CpuScreenState) {
-  val snackbarHostState = remember { SnackbarHostState() }
-
-  CpuScreen(
-    profileId = null,
-    state = state,
-    snackbarHostState = snackbarHostState,
-    onBack = {},
-    onMinSelected = { _, _ -> },
-    onMaxSelected = { _, _ -> },
-    onGovernorSelected = { _, _ -> },
-    onGpuMinSelected = { _, _ -> },
-    onGpuMaxSelected = { _, _ -> },
-    onGpuGovernorSelected = { _, _ -> },
-    onGpuDefaultPowerLevelSelected = { _, _ -> },
-    onSaveProfile = {},
-    onDismissProfileDialog = {},
-    onProfileNameChanged = {},
-    onConfirmCreateProfile = {},
-    onConfirmUpdateProfile = {},
-    modifier = Modifier.padding(16.dp),
-  )
-}
-
 @Preview(showBackground = true)
 @Composable
 private fun CpuScreenPreview() {
   MyApplicationTheme {
-    PreviewCpuScreen(
+    val snackbarHostState = remember { SnackbarHostState() }
+    CpuScreen(
+      profileId = null,
       state =
         CpuScreenState(
           cpuPolicies = previewCpuPolicies,
@@ -336,6 +346,20 @@ private fun CpuScreenPreview() {
           profiles = previewProfiles,
           lastAppliedProfileId = "gaming",
         ),
+      snackbarHostState = snackbarHostState,
+      onBack = {},
+      onMinSelected = { _, _ -> },
+      onMaxSelected = { _, _ -> },
+      onGovernorSelected = { _, _ -> },
+      onGpuMinSelected = { _, _ -> },
+      onGpuMaxSelected = { _, _ -> },
+      onGpuGovernorSelected = { _, _ -> },
+      onGpuDefaultPowerLevelSelected = { _, _ -> },
+      onSaveProfile = {},
+      onDismissProfileDialog = {},
+      onProfileNameChanged = {},
+      onConfirmCreateProfile = {},
+      onConfirmUpdateProfile = {},
     )
   }
 }

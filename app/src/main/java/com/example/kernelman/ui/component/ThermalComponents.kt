@@ -1,6 +1,7 @@
 package com.example.kernelman.ui.component
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,17 +9,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -36,21 +38,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.kernelman.thermal.BatteryLiveStat
 import com.example.kernelman.thermal.CoolingState
 import com.example.kernelman.thermal.CpuClusterStat
-import com.example.kernelman.thermal.GpuLiveStat
-import com.example.kernelman.thermal.MemoryLiveStat
 import com.example.kernelman.thermal.DefaultOverlayItems
 import com.example.kernelman.thermal.DefaultOverlayTextSizeSp
+import com.example.kernelman.thermal.GpuLiveStat
 import com.example.kernelman.thermal.MaxOverlayTextSizeSp
+import com.example.kernelman.thermal.MemoryLiveStat
 import com.example.kernelman.thermal.MinOverlayTextSizeSp
 import com.example.kernelman.thermal.OverlayMetricItem
 import com.example.kernelman.thermal.ThermalCategory
@@ -59,11 +61,10 @@ import com.example.kernelman.thermal.ThermalSensor
 import com.example.kernelman.thermal.ThermalSeverity
 import com.example.kernelman.thermal.ThermalSummaryItem
 import com.example.kernelman.thermal.ZramLiveStat
+import com.example.kernelman.ui.theme.tabular
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 @Composable
 fun SparklineChart(
@@ -73,12 +74,12 @@ fun SparklineChart(
   minRange: Float? = null,
   maxRange: Float? = null,
 ) {
-  val trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+  val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
   Canvas(
     modifier =
       modifier
         .fillMaxWidth()
-        .height(40.dp),
+        .height(38.dp),
   ) {
     drawLine(
       color = trackColor,
@@ -130,7 +131,7 @@ fun SparklineChart(
       path = fillPath,
       brush =
         Brush.verticalGradient(
-          colors = listOf(lineColor.copy(alpha = 0.28f), lineColor.copy(alpha = 0.02f)),
+          colors = listOf(lineColor.copy(alpha = 0.24f), lineColor.copy(alpha = 0.01f)),
           startY = 0f,
           endY = size.height,
         ),
@@ -166,19 +167,12 @@ fun TemperaturePill(
         MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
     }
 
-  Surface(
-    modifier = modifier,
-    shape = RoundedCornerShape(999.dp),
-    color = containerColor,
+  StatusPill(
+    text = ThermalClassifier.formatTemperature(celsius, useFahrenheit),
+    containerColor = containerColor,
     contentColor = contentColor,
-  ) {
-    Text(
-      text = ThermalClassifier.formatTemperature(celsius, useFahrenheit),
-      style = MaterialTheme.typography.labelLarge.tabular(),
-      fontWeight = FontWeight.SemiBold,
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-    )
-  }
+    modifier = modifier,
+  )
 }
 
 @Composable
@@ -190,57 +184,63 @@ fun CpuLiveCard(
   useFahrenheit: Boolean,
   modifier: Modifier = Modifier,
 ) {
-  Card(modifier = modifier.fillMaxWidth()) {
-    Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+  KernelCard(modifier = modifier, verticalSpacing = 10.dp) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.Top,
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text(text = "CPU", style = MaterialTheme.typography.titleMedium)
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = "CPU",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+          text = cpuUsagePercent?.let { String.format(Locale.US, "%.1f%% load", it) } ?: "Sampling…",
+          style = MaterialTheme.typography.headlineSmall.tabular(),
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+      cpuSummary?.let { summary ->
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          TemperaturePill(
+            celsius = summary.celsius,
+            severity = ThermalClassifier.severityFor(summary.celsius, ThermalCategory.CPU),
+            useFahrenheit = useFahrenheit,
+          )
           Text(
-            text = cpuUsagePercent?.let { String.format(Locale.US, "%.1f%% load", it) } ?: "Sampling load…",
-            style = MaterialTheme.typography.headlineSmall.tabular(),
-            fontWeight = FontWeight.SemiBold,
+            text =
+              buildString {
+                append(summary.sensorName)
+                summary.averageCelsius?.let { avg ->
+                  append(" · avg ")
+                  append(ThermalClassifier.formatTemperature(avg, useFahrenheit))
+                }
+              },
+            style = MaterialTheme.typography.labelSmall.tabular(),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        cpuSummary?.let { summary ->
-          Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            TemperaturePill(
-              celsius = summary.celsius,
-              severity = ThermalClassifier.severityFor(summary.celsius, ThermalCategory.CPU),
-              useFahrenheit = useFahrenheit,
-            )
-            Text(
-              text =
-                buildString {
-                  append(summary.sensorName)
-                  summary.averageCelsius?.let { avg ->
-                    append(" • avg ")
-                    append(ThermalClassifier.formatTemperature(avg, useFahrenheit))
-                  }
-                },
-              style = MaterialTheme.typography.labelSmall.tabular(),
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
       }
+    }
 
-      SparklineChart(
-        values = usageSparkline,
-        lineColor = MaterialTheme.colorScheme.primary,
-        minRange = 0f,
-        maxRange = 100f,
-      )
+    SparklineChart(
+      values = usageSparkline,
+      lineColor = MaterialTheme.colorScheme.primary,
+      minRange = 0f,
+      maxRange = 100f,
+    )
 
-      if (clusters.isNotEmpty()) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    if (clusters.isNotEmpty()) {
+      Surface(
+        shape = RoundedCornerShape(KernelTokens.InnerTileCornerRadius),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+      ) {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
           clusters.forEach { cluster ->
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -251,7 +251,7 @@ fun CpuLiveCard(
                 text =
                   buildString {
                     append(cluster.policyName)
-                    cluster.governor?.let { append(" ($it)") }
+                    cluster.governor?.let { append(" · $it") }
                   },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -262,7 +262,7 @@ fun CpuLiveCard(
               Text(
                 text = formatKhz(cluster.curFreqKhz),
                 style = MaterialTheme.typography.bodyMedium.tabular(),
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
               )
             }
           }
@@ -281,61 +281,60 @@ fun GpuLiveCard(
   useFahrenheit: Boolean,
   modifier: Modifier = Modifier,
 ) {
-  Card(modifier = modifier.fillMaxWidth()) {
-    Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+  KernelCard(modifier = modifier, verticalSpacing = 10.dp) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.Top,
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text(text = "GPU", style = MaterialTheme.typography.titleMedium)
-          val freqText =
-            when {
-              gpu?.curFreqMhz != null && gpu.maxFreqMhz != null ->
-                String.format(Locale.US, "%.0f / %.0f MHz", gpu.curFreqMhz, gpu.maxFreqMhz)
-              gpu?.curFreqMhz != null -> String.format(Locale.US, "%.0f MHz", gpu.curFreqMhz)
-              else -> "Unavailable"
-            }
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = "GPU",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val freqText =
+          when {
+            gpu?.curFreqMhz != null && gpu.maxFreqMhz != null ->
+              String.format(Locale.US, "%.0f / %.0f MHz", gpu.curFreqMhz, gpu.maxFreqMhz)
+            gpu?.curFreqMhz != null -> String.format(Locale.US, "%.0f MHz", gpu.curFreqMhz)
+            else -> "Unavailable"
+          }
+        Text(
+          text =
+            buildString {
+              append(freqText)
+              gpu?.busyPercent?.let { busy ->
+                append(String.format(Locale.US, " · %.0f%%", busy))
+              }
+            },
+          style = MaterialTheme.typography.titleLarge.tabular(),
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+      gpuSummary?.let { summary ->
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          TemperaturePill(
+            celsius = summary.celsius,
+            severity = ThermalClassifier.severityFor(summary.celsius, ThermalCategory.GPU),
+            useFahrenheit = useFahrenheit,
+          )
           Text(
-            text =
-              buildString {
-                append(freqText)
-                gpu?.busyPercent?.let { busy ->
-                  append(String.format(Locale.US, " • %.0f%%", busy))
-                }
-              },
-            style = MaterialTheme.typography.titleLarge.tabular(),
-            fontWeight = FontWeight.SemiBold,
+            text = summary.sensorName,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        gpuSummary?.let { summary ->
-          Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            TemperaturePill(
-              celsius = summary.celsius,
-              severity = ThermalClassifier.severityFor(summary.celsius, ThermalCategory.GPU),
-              useFahrenheit = useFahrenheit,
-            )
-            Text(
-              text = summary.sensorName,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
       }
-
-      val hasLoadSeries = loadSparkline.isNotEmpty()
-      SparklineChart(
-        values = if (hasLoadSeries) loadSparkline else tempSparkline,
-        lineColor = MaterialTheme.colorScheme.secondary,
-        minRange = if (hasLoadSeries) 0f else null,
-        maxRange = if (hasLoadSeries) 100f else null,
-      )
     }
+
+    val hasLoadSeries = loadSparkline.isNotEmpty()
+    SparklineChart(
+      values = if (hasLoadSeries) loadSparkline else tempSparkline,
+      lineColor = MaterialTheme.colorScheme.secondary,
+      minRange = if (hasLoadSeries) 0f else null,
+      maxRange = if (hasLoadSeries) 100f else null,
+    )
   }
 }
 
@@ -346,81 +345,73 @@ fun MemoryZramLiveCard(
   ramSparkline: List<Float>,
   modifier: Modifier = Modifier,
 ) {
-  Card(modifier = modifier.fillMaxWidth()) {
-    Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+  KernelCard(modifier = modifier, verticalSpacing = 10.dp) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.Top,
     ) {
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = "Memory & ZRAM",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+          text =
+            if (memory != null) {
+              "${formatKbAsGb(memory.usedKb)} / ${formatKbAsGb(memory.totalKb)}"
+            } else {
+              "Unavailable"
+            },
+          style = MaterialTheme.typography.titleLarge.tabular(),
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+      memory?.usedPercent?.let { percent ->
+        StatusPill(
+          text = String.format(Locale.US, "%.0f%%", percent),
+          containerColor = MaterialTheme.colorScheme.secondaryContainer,
+          contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+      }
+    }
+
+    SparklineChart(
+      values = ramSparkline,
+      lineColor = MaterialTheme.colorScheme.tertiary,
+      minRange = 0f,
+      maxRange = 100f,
+    )
+
+    val zramRatio = zram?.compressionRatio
+    val hasSwapOrZram = (memory != null && memory.swapTotalKb > 0L) || zram != null
+    if (hasSwapOrZram) {
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text(text = "Memory & ZRAM", style = MaterialTheme.typography.titleMedium)
+        val swapText =
+          if (zram != null) {
+            "ZRAM ${formatBytesAsMb(zram.origDataSizeBytes)} → ${formatBytesAsMb(zram.comprDataSizeBytes)}"
+          } else if (memory != null) {
+            "Swap ${formatKbAsGb(memory.swapUsedKb)} / ${formatKbAsGb(memory.swapTotalKb)}"
+          } else {
+            "ZRAM inactive"
+          }
+        Text(
+          text = swapText,
+          style = MaterialTheme.typography.bodySmall.tabular(),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        zramRatio?.let { ratio ->
           Text(
-            text =
-              if (memory != null) {
-                "${formatKbAsGb(memory.usedKb)} / ${formatKbAsGb(memory.totalKb)}"
-              } else {
-                "Unavailable"
-              },
-            style = MaterialTheme.typography.titleLarge.tabular(),
+            text = String.format(Locale.US, "%.1f×", ratio),
+            style = MaterialTheme.typography.bodyMedium.tabular(),
             fontWeight = FontWeight.SemiBold,
           )
-        }
-        memory?.usedPercent?.let { percent ->
-          Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-          ) {
-            Text(
-              text = String.format(Locale.US, "%.0f%%", percent),
-              style = MaterialTheme.typography.labelLarge.tabular(),
-              fontWeight = FontWeight.SemiBold,
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            )
-          }
-        }
-      }
-
-      SparklineChart(
-        values = ramSparkline,
-        lineColor = MaterialTheme.colorScheme.tertiary,
-        minRange = 0f,
-        maxRange = 100f,
-      )
-
-      val zramRatio = zram?.compressionRatio
-      val hasSwapOrZram = (memory != null && memory.swapTotalKb > 0L) || zram != null
-      if (hasSwapOrZram) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          val swapText =
-            if (zram != null) {
-              "ZRAM ${formatBytesAsMb(zram.origDataSizeBytes)} → ${formatBytesAsMb(zram.comprDataSizeBytes)}"
-            } else if (memory != null) {
-              "Swap ${formatKbAsGb(memory.swapUsedKb)} / ${formatKbAsGb(memory.swapTotalKb)}"
-            } else {
-              "ZRAM inactive"
-            }
-          Text(
-            text = swapText,
-            style = MaterialTheme.typography.bodySmall.tabular(),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          zramRatio?.let { ratio ->
-            Text(
-              text = String.format(Locale.US, "%.1f×", ratio),
-              style = MaterialTheme.typography.bodyMedium.tabular(),
-              fontWeight = FontWeight.SemiBold,
-            )
-          }
         }
       }
     }
@@ -436,83 +427,82 @@ fun BatteryBoardLiveCard(
   useFahrenheit: Boolean,
   modifier: Modifier = Modifier,
 ) {
-  Card(modifier = modifier.fillMaxWidth()) {
-    Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+  KernelCard(modifier = modifier, verticalSpacing = 10.dp) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.Top,
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text(text = "Battery & Board", style = MaterialTheme.typography.titleMedium)
-          val headline =
-            buildString {
-              battery?.capacityPercent?.let { append("$it%") } ?: append("—")
-              battery?.status?.let { append(" • $it") }
-            }
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = "Battery & Board",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val headline =
+          buildString {
+            battery?.capacityPercent?.let { append("$it%") } ?: append("—")
+            battery?.status?.let { append(" · $it") }
+          }
+        Text(
+          text = headline,
+          style = MaterialTheme.typography.titleLarge.tabular(),
+          fontWeight = FontWeight.SemiBold,
+        )
+        battery?.powerWatts?.let { watts ->
+          val sign = if (watts > 0.05) "+" else if (watts < -0.05) "-" else ""
+          val voltPart = battery.voltageVolts?.let { String.format(Locale.US, " (%.2f V)", it) } ?: ""
           Text(
-            text = headline,
-            style = MaterialTheme.typography.titleLarge.tabular(),
-            fontWeight = FontWeight.SemiBold,
+            text = String.format(Locale.US, "%s%.1f W%s", sign, abs(watts), voltPart),
+            style = MaterialTheme.typography.bodySmall.tabular(),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
-          battery?.powerWatts?.let { watts ->
-            val sign = if (watts > 0.05) "+" else if (watts < -0.05) "-" else ""
-            val voltPart = battery.voltageVolts?.let { String.format(Locale.US, " (%.2f V)", it) } ?: ""
-            Text(
-              text = String.format(Locale.US, "%s%.1f W%s", sign, abs(watts), voltPart),
-              style = MaterialTheme.typography.bodyMedium.tabular(),
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          val effectiveBatteryTemp = batterySummary?.celsius ?: battery?.tempCelsius
-          effectiveBatteryTemp?.let { temp ->
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Text(
-                text = "Batt",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              TemperaturePill(
-                celsius = temp,
-                severity = ThermalClassifier.severityFor(temp, ThermalCategory.BATTERY),
-                useFahrenheit = useFahrenheit,
-              )
-            }
-          }
-          skinBoardSummary?.let { board ->
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Text(
-                text = board.sensorName,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              TemperaturePill(
-                celsius = board.celsius,
-                severity = ThermalClassifier.severityFor(board.celsius, ThermalCategory.SKIN_BOARD),
-                useFahrenheit = useFahrenheit,
-              )
-            }
-          }
         }
       }
 
-      SparklineChart(
-        values = batteryTempSparkline,
-        lineColor = MaterialTheme.colorScheme.primary,
-      )
+      Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val effectiveBatteryTemp = batterySummary?.celsius ?: battery?.tempCelsius
+        effectiveBatteryTemp?.let { temp ->
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              text = "Batt",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TemperaturePill(
+              celsius = temp,
+              severity = ThermalClassifier.severityFor(temp, ThermalCategory.BATTERY),
+              useFahrenheit = useFahrenheit,
+            )
+          }
+        }
+        skinBoardSummary?.let { board ->
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              text = board.sensorName,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TemperaturePill(
+              celsius = board.celsius,
+              severity = ThermalClassifier.severityFor(board.celsius, ThermalCategory.SKIN_BOARD),
+              useFahrenheit = useFahrenheit,
+            )
+          }
+        }
+      }
     }
+
+    SparklineChart(
+      values = batteryTempSparkline,
+      lineColor = MaterialTheme.colorScheme.primary,
+    )
   }
 }
 
@@ -524,52 +514,69 @@ fun ActiveThrottlingCard(
 ) {
   var expanded by remember { mutableStateOf(true) }
 
-  Card(
-    modifier = modifier.fillMaxWidth(),
-    colors =
-      CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
-      ),
+  KernelCard(
+    modifier = modifier,
+    verticalSpacing = 10.dp,
   ) {
-    Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clickable { expanded = !expanded },
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
     ) {
       Row(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .clickable { expanded = !expanded },
-        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         Text(
-          text = "Active Thermal Throttling (${devices.size})",
-          style = MaterialTheme.typography.titleSmall,
+          text = "Thermal Throttling",
+          style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.SemiBold,
         )
-        Text(
-          text = if (expanded) "Hide" else "Show",
-          style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.primary,
+        StatusPill(
+          text = "${devices.size}",
+          containerColor = MaterialTheme.colorScheme.secondaryContainer,
+          contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         )
       }
+      Icon(
+        imageVector = if (expanded) KernelIcons.ExpandLess else KernelIcons.ExpandMore,
+        contentDescription = if (expanded) "Collapse" else "Expand",
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(20.dp),
+      )
+    }
 
-      AnimatedVisibility(visible = expanded) {
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          devices.forEach { device ->
-            AssistChip(
-              onClick = {},
-              label = {
-                Text(
-                  text = "${device.type}: ${device.curState}/${device.maxState}",
-                  style = MaterialTheme.typography.labelMedium.tabular(),
-                )
-              },
-            )
+    AnimatedVisibility(visible = expanded) {
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        devices.forEach { device ->
+          Surface(
+            shape = RoundedCornerShape(KernelTokens.InnerTileCornerRadius),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                text = device.type,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Text(
+                text = "${device.curState}/${device.maxState}",
+                style = MaterialTheme.typography.labelMedium.tabular(),
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
           }
         }
       }
@@ -582,10 +589,15 @@ fun ThermalSensorRow(
   sensor: ThermalSensor,
   useFahrenheit: Boolean,
   modifier: Modifier = Modifier,
+  shape: Shape = RoundedCornerShape(KernelTokens.CardCornerRadius),
 ) {
-  Card(modifier = modifier.fillMaxWidth()) {
+  Surface(
+    modifier = modifier.fillMaxWidth(),
+    shape = shape,
+    color = MaterialTheme.colorScheme.surfaceContainerLow,
+  ) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -604,10 +616,10 @@ fun ThermalSensorRow(
           text =
             buildString {
               append(sensor.id)
-              append(" • ")
+              append(" · ")
               append(sensor.category.label)
-              if (sensor.isPseudoSensor) append(" • non-thermal")
-              else if (sensor.isInactive) append(" • inactive")
+              if (sensor.isPseudoSensor) append(" · raw")
+              else if (sensor.isInactive) append(" · inactive")
             },
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -618,29 +630,17 @@ fun ThermalSensorRow(
 
       val celsius = sensor.celsius
       if (sensor.isPseudoSensor || celsius == null) {
-        Surface(
-          shape = RoundedCornerShape(999.dp),
-          color = MaterialTheme.colorScheme.surfaceVariant,
+        StatusPill(
+          text = "raw ${sensor.rawValue}",
+          containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
           contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        ) {
-          Text(
-            text = "raw: ${sensor.rawValue}",
-            style = MaterialTheme.typography.labelMedium.tabular(),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-          )
-        }
+        )
       } else if (sensor.isInactive) {
-        Surface(
-          shape = RoundedCornerShape(999.dp),
-          color = MaterialTheme.colorScheme.surfaceVariant,
+        StatusPill(
+          text = ThermalClassifier.formatTemperature(celsius, useFahrenheit),
+          containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
           contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        ) {
-          Text(
-            text = ThermalClassifier.formatTemperature(celsius, useFahrenheit),
-            style = MaterialTheme.typography.labelMedium.tabular(),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-          )
-        }
+        )
       } else {
         TemperaturePill(
           celsius = celsius,
@@ -667,106 +667,190 @@ fun OverlayControlCard(
 ) {
   var customizeExpanded by remember { mutableStateOf(false) }
 
-  Card(modifier = modifier.fillMaxWidth()) {
-    Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+  val containerColor =
+    if (isRunning) {
+      MaterialTheme.colorScheme.secondaryContainer
+    } else {
+      MaterialTheme.colorScheme.surfaceContainerLow
+    }
+  val contentColor =
+    if (isRunning) {
+      MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+      MaterialTheme.colorScheme.onSurface
+    }
+  val border =
+    if (isRunning) {
+      null
+    } else {
+      BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+    }
+
+  KernelCard(
+    modifier = modifier,
+    containerColor = containerColor,
+    contentColor = contentColor,
+    shape = RoundedCornerShape(KernelTokens.HeroCornerRadius),
+    border = border,
+    contentPadding = PaddingValues(16.dp),
+    verticalSpacing = 10.dp,
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
     ) {
       Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.weight(1f).padding(end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Column(
-          modifier = Modifier.weight(1f).padding(end = 12.dp),
-          verticalArrangement = Arrangement.spacedBy(2.dp),
+        Surface(
+          shape = CircleShape,
+          color =
+            if (isRunning) {
+              MaterialTheme.colorScheme.primary
+            } else {
+              MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+          contentColor =
+            if (isRunning) {
+              MaterialTheme.colorScheme.onPrimary
+            } else {
+              MaterialTheme.colorScheme.onSurfaceVariant
+            },
+          modifier = Modifier.size(40.dp),
         ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = KernelIcons.Overlay,
+              contentDescription = null,
+              modifier = Modifier.size(20.dp),
+            )
+          }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
           Text(
             text = "Floating Overlay",
             style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
           )
           Text(
             text =
               if (isRunning) {
-                "Active over other apps • Drag pill to move"
+                "Running · Drag pill to reposition"
               } else {
-                "Show compact live stats over other apps"
+                "Pin live stats over games & apps"
               },
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = contentColor.copy(alpha = 0.78f),
           )
         }
-        Switch(
-          checked = isRunning,
-          onCheckedChange = onToggle,
+      }
+
+      Switch(
+        checked = isRunning,
+        onCheckedChange = onToggle,
+      )
+    }
+
+    HorizontalDivider(color = contentColor.copy(alpha = 0.12f))
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Row(
+        modifier =
+          Modifier
+            .clickable { customizeExpanded = !customizeExpanded }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Text(
+          text = "Customize · ${selectedItems.size} items · ${textSizeSp.roundToInt()} sp",
+          style = MaterialTheme.typography.labelLarge.tabular(),
+          color = if (isRunning) contentColor else MaterialTheme.colorScheme.primary,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Icon(
+          imageVector = if (customizeExpanded) KernelIcons.ExpandLess else KernelIcons.ExpandMore,
+          contentDescription = null,
+          tint = if (isRunning) contentColor else MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(18.dp),
         )
       }
 
       Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(
-          text = "Customize (${selectedItems.size} items • ${textSizeSp.roundToInt()} sp)",
-          style = MaterialTheme.typography.labelLarge,
-          color = MaterialTheme.colorScheme.primary,
-          modifier =
-            Modifier
-              .clickable { customizeExpanded = !customizeExpanded }
-              .padding(vertical = 4.dp),
-        )
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          if (customizeExpanded && (selectedItems != DefaultOverlayItems || textSizeSp != DefaultOverlayTextSizeSp)) {
-            TextButton(onClick = onResetItems) {
-              Text(text = "Reset")
-            }
+        if (customizeExpanded && (selectedItems != DefaultOverlayItems || textSizeSp != DefaultOverlayTextSizeSp)) {
+          TextButton(onClick = onResetItems) {
+            Text(text = "Reset")
           }
-          if (onAddQuickSettingsTile != null) {
-            TextButton(onClick = onAddQuickSettingsTile) {
-              Text(text = "Add QS Tile")
-            }
+        }
+        if (onAddQuickSettingsTile != null) {
+          FilledTonalIconButton(
+            onClick = onAddQuickSettingsTile,
+            modifier = Modifier.size(34.dp),
+          ) {
+            Icon(
+              imageVector = KernelIcons.QuickTile,
+              contentDescription = "Add Quick Settings tile",
+              modifier = Modifier.size(18.dp),
+            )
           }
         }
       }
+    }
 
-      AnimatedVisibility(visible = customizeExpanded) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+    AnimatedVisibility(visible = customizeExpanded) {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          OverlayMetricItem.entries.forEach { item ->
+            val selected = item in selectedItems
+            FilterChip(
+              selected = selected,
+              onClick = { onToggleItem(item) },
+              label = { Text(text = item.displayLabel) },
+            )
+          }
+        }
+
+        Column {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
           ) {
-            OverlayMetricItem.entries.forEach { item ->
-              val selected = item in selectedItems
-              FilterChip(
-                selected = selected,
-                onClick = { onToggleItem(item) },
-                label = { Text(text = item.displayLabel) },
-              )
-            }
-          }
-
-          Column {
             Text(
-              text = "Text size: ${textSizeSp.roundToInt()} sp",
-              style = MaterialTheme.typography.labelMedium.tabular(),
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              text = "Overlay text size",
+              style = MaterialTheme.typography.labelMedium,
+              color = contentColor.copy(alpha = 0.8f),
             )
-            Slider(
-              value = textSizeSp,
-              onValueChange = { raw ->
-                val snapped = raw.roundToInt().toFloat()
-                if (snapped != textSizeSp) {
-                  onTextSizeChanged(snapped)
-                }
-              },
-              valueRange = MinOverlayTextSizeSp..MaxOverlayTextSizeSp,
-              steps = (MaxOverlayTextSizeSp - MinOverlayTextSizeSp).toInt() - 1,
+            Text(
+              text = "${textSizeSp.roundToInt()} sp",
+              style = MaterialTheme.typography.labelMedium.tabular(),
+              fontWeight = FontWeight.SemiBold,
             )
           }
+          Slider(
+            value = textSizeSp,
+            onValueChange = { raw ->
+              val snapped = raw.roundToInt().toFloat()
+              if (snapped != textSizeSp) {
+                onTextSizeChanged(snapped)
+              }
+            },
+            valueRange = MinOverlayTextSizeSp..MaxOverlayTextSizeSp,
+            steps = (MaxOverlayTextSizeSp - MinOverlayTextSizeSp).toInt() - 1,
+          )
         }
       }
     }

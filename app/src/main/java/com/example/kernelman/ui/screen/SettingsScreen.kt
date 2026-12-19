@@ -1,56 +1,62 @@
 package com.example.kernelman.ui.screen
 
-import android.os.Build
 import android.content.pm.PackageManager
+import android.os.Build
 import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.kernelman.profile.CpuProfile
@@ -62,7 +68,14 @@ import com.example.kernelman.profile.ProfileBootMode
 import com.example.kernelman.profile.ProfileBootSettings
 import com.example.kernelman.swap.SwapApplyResult
 import com.example.kernelman.swap.SwapApplyStatus
+import com.example.kernelman.ui.component.KernelCard
+import com.example.kernelman.ui.component.KernelIcons
+import com.example.kernelman.ui.component.KernelTokens
+import com.example.kernelman.ui.component.SectionLabel
+import com.example.kernelman.ui.component.StatusPill
+import com.example.kernelman.ui.component.TonalDropdownField
 import com.example.kernelman.ui.theme.MyApplicationTheme
+import com.example.kernelman.ui.theme.tabular
 
 @Composable
 fun SettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier, viewModel: SettingsViewModel = viewModel()) {
@@ -99,34 +112,41 @@ internal fun SettingsScreen(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
   var isNotificationPermissionGranted by remember {
     mutableStateOf(
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) ==
+          PackageManager.PERMISSION_GRANTED
       } else {
         true
-      }
+      },
     )
   }
 
-  val permissionLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.RequestPermission()
-  ) { isGranted ->
-    isNotificationPermissionGranted = isGranted
-  }
+  val permissionLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.RequestPermission(),
+    ) { isGranted ->
+      isNotificationPermissionGranted = isGranted
+    }
 
   val lifecycleOwner = LocalLifecycleOwner.current
   DisposableEffect(lifecycleOwner) {
-    val observer = LifecycleEventObserver { _, event ->
-      if (event == Lifecycle.Event.ON_RESUME) {
-        isNotificationPermissionGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-          ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        } else {
-          true
+    val observer =
+      LifecycleEventObserver { _, event ->
+        if (event == Lifecycle.Event.ON_RESUME) {
+          isNotificationPermissionGranted =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+              ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+            } else {
+              true
+            }
+          onRefreshSwap()
         }
-        onRefreshSwap()
       }
-    }
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose {
       lifecycleOwner.lifecycle.removeObserver(observer)
@@ -140,49 +160,84 @@ internal fun SettingsScreen(
   val hasBootChangesEnabled = bootSettings.enabled || state.swapSettings.disableAtBoot
 
   Scaffold(
-    modifier = modifier,
+    modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
     topBar = {
       TopAppBar(
-        title = { Text(text = "Settings") },
-        navigationIcon = { TextButton(onClick = onBack) { Text(text = "Back") } },
+        title = {
+          Text(
+            text = "Settings",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+          )
+        },
+        navigationIcon = {
+          IconButton(onClick = onBack) {
+            Icon(
+              imageVector = KernelIcons.ArrowBack,
+              contentDescription = "Back",
+            )
+          }
+        },
+        colors =
+          TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+          ),
+        scrollBehavior = scrollBehavior,
       )
     },
-    containerColor = MaterialTheme.colorScheme.background,
+    containerColor = MaterialTheme.colorScheme.surface,
   ) { innerPadding ->
     LazyColumn(
-      modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
+      modifier = Modifier.fillMaxSize().padding(innerPadding),
+      contentPadding =
+        PaddingValues(
+          start = KernelTokens.ScreenHorizontalPadding,
+          end = KernelTokens.ScreenHorizontalPadding,
+          top = 8.dp,
+          bottom = 28.dp,
+        ),
+      verticalArrangement = Arrangement.spacedBy(KernelTokens.CardGap),
     ) {
-      item {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text(text = "Boot profile", style = MaterialTheme.typography.headlineMedium)
-          Text(
-            text = "Choose whether KernelMan should reapply a profile after reboot.",
-            style = MaterialTheme.typography.bodyMedium,
-          )
-        }
-      }
+      item(key = "boot_section") { SectionLabel(title = "Boot Automation") }
 
-      item {
-        BootApplyCard(
+      item(key = "boot_profile_card") {
+        BootProfileUnifiedCard(
           enabled = bootSettings.enabled,
           canEnable = canEnableBootApply,
+          delaySeconds = bootSettings.delaySeconds,
+          hasBootChangesEnabled = hasBootChangesEnabled,
+          profiles = state.profiles,
+          mode = bootSettings.mode,
+          lastAppliedProfile = lastAppliedProfile,
+          selectedSpecificProfile = selectedSpecificProfile,
+          bootApplyStatus = state.bootApplyStatus,
+          isNotificationPermissionGranted = isNotificationPermissionGranted,
           onEnabledChanged = { enabled ->
             onBootApplyEnabledChanged(enabled)
             if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !isNotificationPermissionGranted) {
               permissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }
           },
-          isNotificationPermissionGranted = isNotificationPermissionGranted,
           onRequestNotificationPermission = {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
               permissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }
-          }
+          },
+          onModeChanged = onBootModeChanged,
+          onSpecificProfileChanged = onBootSpecificProfileChanged,
+          onDelayChanged = onBootDelayChanged,
         )
       }
 
-      item {
+      item(key = "zram_section") {
+        SectionLabel(
+          title = "Memory & Swap",
+          modifier = Modifier.padding(top = 4.dp),
+        )
+      }
+
+      item(key = "zram_card") {
         VirtualRamCard(
           control = state.swapControl,
           disableAtBoot = state.swapSettings.disableAtBoot,
@@ -192,33 +247,187 @@ internal fun SettingsScreen(
           onEnableNow = onEnableZramNow,
         )
       }
+    }
+  }
+}
 
-      item {
-        DelayCard(
-          delaySeconds = bootSettings.delaySeconds,
-          enabled = hasBootChangesEnabled,
-          onDelayChanged = onBootDelayChanged,
+@Composable
+private fun BootProfileUnifiedCard(
+  enabled: Boolean,
+  canEnable: Boolean,
+  delaySeconds: Int,
+  hasBootChangesEnabled: Boolean,
+  profiles: List<CpuProfile>,
+  mode: ProfileBootMode,
+  lastAppliedProfile: CpuProfile?,
+  selectedSpecificProfile: CpuProfile?,
+  bootApplyStatus: ProfileBootApplyStatus,
+  isNotificationPermissionGranted: Boolean,
+  onEnabledChanged: (Boolean) -> Unit,
+  onRequestNotificationPermission: () -> Unit,
+  onModeChanged: (ProfileBootMode) -> Unit,
+  onSpecificProfileChanged: (String) -> Unit,
+  onDelayChanged: (Int) -> Unit,
+) {
+  val lastAppliedSummary =
+    lastAppliedProfile?.let { "Uses ${it.name}" } ?: "Skips until a profile is applied"
+  val specificSummary =
+    when {
+      profiles.isEmpty() -> "No saved profiles available"
+      selectedSpecificProfile == null -> "Choose a saved profile"
+      else -> "Uses ${selectedSpecificProfile.name}"
+    }
+
+  KernelCard(verticalSpacing = 12.dp) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = "Apply profile on boot",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text = "Reapply CPU & GPU clocks automatically after reboot.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
+      Switch(
+        checked = enabled,
+        onCheckedChange = onEnabledChanged.takeIf { canEnable },
+        enabled = canEnable,
+      )
+    }
 
-      item {
-        BootTargetCard(
-          profiles = state.profiles,
-          mode = bootSettings.mode,
-          enabled = bootSettings.enabled,
-          lastAppliedProfile = lastAppliedProfile,
-          selectedSpecificProfile = selectedSpecificProfile,
-          onModeChanged = onBootModeChanged,
-          onSpecificProfileChanged = onBootSpecificProfileChanged,
-        )
+    if (!canEnable) {
+      Text(
+        text = "Create at least one profile first to enable boot apply.",
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodySmall,
+      )
+    }
+
+    if (enabled && !isNotificationPermissionGranted) {
+      Surface(
+        shape = RoundedCornerShape(KernelTokens.InnerTileCornerRadius),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              text = "Notifications disabled",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+              text = "Allow notifications to alert you if boot apply fails.",
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
+          Button(
+            onClick = onRequestNotificationPermission,
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError,
+              ),
+          ) {
+            Text(text = "Allow")
+          }
+        }
       }
+    }
 
-      state.bootApplyStatus.lastResult?.let { result ->
-        item {
-          BootStatusCard(
-            status = state.bootApplyStatus.copy(lastResult = result),
+    AnimatedVisibility(visible = enabled) {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+        Text(
+          text = "Target profile",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        TargetOption(
+          title = "Last applied profile",
+          subtitle = lastAppliedSummary,
+          selected = mode == ProfileBootMode.LAST_APPLIED,
+          enabled = enabled,
+          onClick = { onModeChanged(ProfileBootMode.LAST_APPLIED) },
+        )
+        TargetOption(
+          title = "Specific profile",
+          subtitle = specificSummary,
+          selected = mode == ProfileBootMode.SPECIFIC_PROFILE,
+          enabled = enabled && profiles.isNotEmpty(),
+          onClick = { onModeChanged(ProfileBootMode.SPECIFIC_PROFILE) },
+        )
+
+        if (mode == ProfileBootMode.SPECIFIC_PROFILE) {
+          ProfileSelector(
+            profiles = profiles,
+            selectedProfile = selectedSpecificProfile,
+            enabled = enabled && profiles.isNotEmpty(),
+            onSelected = onSpecificProfileChanged,
           )
         }
+      }
+    }
+
+    AnimatedVisibility(visible = hasBootChangesEnabled) {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        DelaySecondsField(
+          delaySeconds = delaySeconds,
+          enabled = hasBootChangesEnabled,
+          onDelayChanged = onDelayChanged,
+        )
+      }
+    }
+
+    bootApplyStatus.lastResult?.let { result ->
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+      val (bg, fg) =
+        when (result) {
+          ProfileBootApplyResult.SUCCESS ->
+            MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+          ProfileBootApplyResult.FAILED ->
+            MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+          ProfileBootApplyResult.SKIPPED ->
+            MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = "Last boot apply",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          bootApplyStatus.lastMessage?.let { msg ->
+            Text(text = msg, style = MaterialTheme.typography.bodySmall)
+          }
+          bootApplyStatus.lastAttemptAtEpochMs?.let { attemptTime ->
+            Text(
+              text = formatRelativeTime(attemptTime),
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+        StatusPill(text = result.toLabel(), containerColor = bg, contentColor = fg)
       }
     }
   }
@@ -236,81 +445,157 @@ private fun VirtualRamCard(
 ) {
   val snapshot = control.snapshot
   val hasActiveSwap = snapshot.hasActiveSwap
-  val statusText =
+  val badgeText =
     when {
-      control.isLoading -> "Reading active swap devices..."
-      hasActiveSwap ->
-        "${snapshot.devices.size} active swap device(s) • ${formatSwapSize(snapshot.totalSizeKb)} total • " +
-          "${formatSwapSize(snapshot.totalUsedKb)} used."
-      else -> "No active swap devices."
+      control.isLoading -> "Reading…"
+      hasActiveSwap -> "${formatSwapSize(snapshot.totalUsedKb)} / ${formatSwapSize(snapshot.totalSizeKb)}"
+      else -> "Off"
     }
 
-  Card(modifier = modifier.fillMaxWidth()) {
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Text(text = "Virtual RAM (zRAM)", style = MaterialTheme.typography.titleMedium)
-      Text(
-        text = "Android virtual RAM is compressed swap, not GPU VRAM. Disabling it can increase memory pressure and app kills.",
-        style = MaterialTheme.typography.bodySmall,
-      )
-      Text(text = statusText, style = MaterialTheme.typography.bodyMedium)
-
-      if (!control.isLoading && hasActiveSwap) {
+  KernelCard(modifier = modifier, verticalSpacing = 12.dp) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-          text = snapshot.devices.joinToString(separator = "\n") { device ->
-            "${device.path} • ${formatSwapSize(device.sizeKb)}"
-          },
+          text = "Virtual RAM (zRAM)",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text = "Compressed memory swap. Disabling may increase background app kills.",
           style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
+      StatusPill(
+        text = badgeText,
+        containerColor =
+          if (hasActiveSwap) {
+            MaterialTheme.colorScheme.secondaryContainer
+          } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+          },
+        contentColor =
+          if (hasActiveSwap) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+          } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+          },
+      )
+    }
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    if (!control.isLoading && hasActiveSwap) {
+      Surface(
+        shape = RoundedCornerShape(KernelTokens.InnerTileCornerRadius),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
       ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text(text = "Disable after reboot", style = MaterialTheme.typography.titleSmall)
-          Text(
-            text = "KernelMan runs swapoff after Android finishes booting.",
-            style = MaterialTheme.typography.bodySmall,
-          )
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          snapshot.devices.forEach { device ->
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = device.path,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Text(
+                text = formatSwapSize(device.sizeKb),
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+          }
         }
-        Switch(checked = disableAtBoot, onCheckedChange = onDisableAtBootChanged)
       }
+    }
 
-      OutlinedButton(
-        onClick = if (hasActiveSwap) onDisableNow else onEnableNow,
-        enabled = !control.isLoading && !control.isActionInFlight,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        if (control.isActionInFlight) {
-          CircularProgressIndicator(
-            modifier = Modifier.padding(end = 8.dp).width(18.dp).height(18.dp),
-            strokeWidth = 2.dp,
-          )
-        }
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(text = "Disable after reboot", style = MaterialTheme.typography.titleSmall)
         Text(
-          text = when {
-            control.isActionInFlight && hasActiveSwap -> "Disabling..."
-            control.isActionInFlight -> "Enabling..."
+          text = "Run swapoff automatically after boot.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      Switch(checked = disableAtBoot, onCheckedChange = onDisableAtBootChanged)
+    }
+
+    FilledTonalButton(
+      onClick = if (hasActiveSwap) onDisableNow else onEnableNow,
+      enabled = !control.isLoading && !control.isActionInFlight,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      if (control.isActionInFlight) {
+        CircularProgressIndicator(
+          modifier = Modifier.padding(end = 8.dp).width(16.dp).height(16.dp),
+          strokeWidth = 2.dp,
+        )
+      }
+      Text(
+        text =
+          when {
+            control.isActionInFlight && hasActiveSwap -> "Disabling…"
+            control.isActionInFlight -> "Enabling…"
             hasActiveSwap -> "Disable swap now"
             else -> "Enable configured zRAM now"
           },
+      )
+    }
+
+    control.errorMessage?.let { message ->
+      Text(text = message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+    }
+
+    applyStatus.lastResult?.let { result ->
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = "Last boot swap action",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          applyStatus.lastMessage?.let { msg -> Text(text = msg, style = MaterialTheme.typography.bodySmall) }
+          applyStatus.lastAttemptAtEpochMs?.let { attemptTime ->
+            Text(
+              text = formatRelativeTime(attemptTime),
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+        StatusPill(
+          text = result.toSwapLabel(),
+          containerColor =
+            if (result == SwapApplyResult.SUCCESS) {
+              MaterialTheme.colorScheme.primaryContainer
+            } else {
+              MaterialTheme.colorScheme.errorContainer
+            },
+          contentColor =
+            if (result == SwapApplyResult.SUCCESS) {
+              MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+              MaterialTheme.colorScheme.onErrorContainer
+            },
         )
-      }
-
-      control.errorMessage?.let { message ->
-        Text(text = message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-      }
-
-      applyStatus.lastResult?.let { result ->
-        Text(text = "Last boot action: ${result.toSwapLabel()}", style = MaterialTheme.typography.labelLarge)
-        applyStatus.lastAttemptAtEpochMs?.let { attemptTime ->
-          Text(text = formatRelativeTime(attemptTime), style = MaterialTheme.typography.bodySmall)
-        }
-        applyStatus.lastMessage?.let { message ->
-          Text(text = message, style = MaterialTheme.typography.bodySmall)
-        }
       }
     }
   }
@@ -318,11 +603,11 @@ private fun VirtualRamCard(
 
 private fun formatSwapSize(sizeKb: Long): String {
   val sizeMb = sizeKb / 1024
-  if (sizeMb < 1024) return "${sizeMb} MB"
+  if (sizeMb < 1024) return "$sizeMb MB"
 
   val wholeGb = sizeMb / 1024
   val decimalGb = (sizeMb % 1024) * 10 / 1024
-  return "${wholeGb}.${decimalGb} GB"
+  return "$wholeGb.$decimalGb GB"
 }
 
 private fun SwapApplyResult.toSwapLabel() =
@@ -330,92 +615,6 @@ private fun SwapApplyResult.toSwapLabel() =
     SwapApplyResult.SUCCESS -> "Success"
     SwapApplyResult.FAILED -> "Failed"
   }
-
-@Composable
-private fun BootApplyCard(
-  enabled: Boolean,
-  canEnable: Boolean,
-  onEnabledChanged: (Boolean) -> Unit,
-  isNotificationPermissionGranted: Boolean,
-  onRequestNotificationPermission: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  Card(modifier = modifier.fillMaxWidth()) {
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text(text = "Apply profile after reboot", style = MaterialTheme.typography.titleMedium)
-          Text(
-            text = "Requires persistent root permission. KernelMan schedules the apply after Android finishes booting.",
-            style = MaterialTheme.typography.bodySmall,
-          )
-        }
-        Switch(checked = enabled, onCheckedChange = onEnabledChanged.takeIf { canEnable }, enabled = canEnable)
-      }
-
-      if (!canEnable) {
-        Text(
-          text = "Create at least one profile before enabling boot apply.",
-          color = MaterialTheme.colorScheme.error,
-          style = MaterialTheme.typography.bodySmall,
-        )
-      }
-
-      if (enabled && !isNotificationPermissionGranted) {
-        Spacer(modifier = Modifier.height(4.dp))
-        Card(
-          colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer
-          ),
-          modifier = Modifier.fillMaxWidth()
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-          ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              Text(
-                text = "Notifications disabled",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-                fontWeight = FontWeight.SemiBold
-              )
-              Text(
-                text = "KernelMan cannot notify you if the profile fails to apply at boot.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer
-              )
-            }
-            Button(
-              onClick = onRequestNotificationPermission,
-              colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.error,
-                contentColor = MaterialTheme.colorScheme.onError
-              )
-            ) {
-              Text(text = "Fix", style = MaterialTheme.typography.labelMedium)
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun DelayCard(delaySeconds: Int, enabled: Boolean, onDelayChanged: (Int) -> Unit, modifier: Modifier = Modifier) {
-  Card(modifier = modifier.fillMaxWidth()) {
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Text(text = "Delay before applying", style = MaterialTheme.typography.titleMedium)
-      DelaySecondsField(delaySeconds = delaySeconds, enabled = enabled, onDelayChanged = onDelayChanged)
-      Text(
-        text = "Longer delays help on devices where root or sysfs nodes are not ready immediately after boot.",
-        style = MaterialTheme.typography.bodySmall,
-      )
-    }
-  }
-}
 
 @Composable
 private fun DelaySecondsField(delaySeconds: Int, enabled: Boolean, onDelayChanged: (Int) -> Unit, modifier: Modifier = Modifier) {
@@ -435,61 +634,12 @@ private fun DelaySecondsField(delaySeconds: Int, enabled: Boolean, onDelayChange
     },
     enabled = enabled,
     singleLine = true,
-    label = { Text(text = "Seconds") },
-    supportingText = { Text(text = delayError ?: "Use ${0} to $MaxProfileBootDelaySeconds seconds.") },
+    shape = RoundedCornerShape(KernelTokens.InnerTileCornerRadius),
+    label = { Text(text = "Boot delay (seconds)") },
+    supportingText = { Text(text = delayError ?: "Wait 0 to $MaxProfileBootDelaySeconds seconds before applying after boot.") },
     isError = delayError != null,
     modifier = modifier.fillMaxWidth(),
   )
-}
-
-@Composable
-private fun BootTargetCard(
-  profiles: List<CpuProfile>,
-  mode: ProfileBootMode,
-  enabled: Boolean,
-  lastAppliedProfile: CpuProfile?,
-  selectedSpecificProfile: CpuProfile?,
-  onModeChanged: (ProfileBootMode) -> Unit,
-  onSpecificProfileChanged: (String) -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val lastAppliedSummary =
-    lastAppliedProfile?.let { "Uses ${it.name} at boot." } ?: "No profile has been applied yet. Boot apply will skip until one exists."
-  val specificSummary =
-    when {
-      profiles.isEmpty() -> "No saved profiles available."
-      selectedSpecificProfile == null -> "Choose which saved profile should be applied on boot."
-      else -> "Uses ${selectedSpecificProfile.name} at boot."
-    }
-
-  Card(modifier = modifier.fillMaxWidth()) {
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      Text(text = "Boot profile target", style = MaterialTheme.typography.titleMedium)
-      TargetOption(
-        title = "Last applied profile",
-        subtitle = lastAppliedSummary,
-        selected = mode == ProfileBootMode.LAST_APPLIED,
-        enabled = enabled,
-        onClick = { onModeChanged(ProfileBootMode.LAST_APPLIED) },
-      )
-      TargetOption(
-        title = "Specific profile",
-        subtitle = specificSummary,
-        selected = mode == ProfileBootMode.SPECIFIC_PROFILE,
-        enabled = enabled && profiles.isNotEmpty(),
-        onClick = { onModeChanged(ProfileBootMode.SPECIFIC_PROFILE) },
-      )
-
-      if (mode == ProfileBootMode.SPECIFIC_PROFILE) {
-        ProfileSelector(
-          profiles = profiles,
-          selectedProfile = selectedSpecificProfile,
-          enabled = enabled && profiles.isNotEmpty(),
-          onSelected = onSpecificProfileChanged,
-        )
-      }
-    }
-  }
 }
 
 @Composable
@@ -502,14 +652,23 @@ private fun TargetOption(
   modifier: Modifier = Modifier,
 ) {
   Row(
-    modifier = modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(8.dp),
-    verticalAlignment = Alignment.Top,
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(KernelTokens.InnerTileCornerRadius))
+        .clickable(enabled = enabled, onClick = onClick)
+        .padding(horizontal = 6.dp, vertical = 6.dp),
+    verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     RadioButton(selected = selected, onClick = null, enabled = enabled)
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
       Text(text = title, style = MaterialTheme.typography.titleSmall)
-      Text(text = subtitle, style = MaterialTheme.typography.bodySmall)
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
   }
 }
@@ -526,22 +685,23 @@ private fun ProfileSelector(
   val selectionText = selectedProfile?.name ?: "Select profile"
 
   Box(modifier = modifier.fillMaxWidth()) {
-    OutlinedButton(onClick = { expanded = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-      Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(text = "Specific profile", style = MaterialTheme.typography.labelSmall)
-        Text(text = selectionText, style = MaterialTheme.typography.bodyMedium)
-      }
-    }
+    TonalDropdownField(
+      label = "Specific profile",
+      value = selectionText,
+      enabled = enabled,
+      onClick = { expanded = true },
+    )
 
     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
       profiles.forEach { profile ->
         DropdownMenuItem(
           text = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-              Text(text = profile.name)
+              Text(text = profile.name, fontWeight = FontWeight.Medium)
               Text(
-                text = "${profile.policies.size} CPU • ${profile.gpuPolicies.size} GPU",
+                text = "${profile.policies.size} CPU · ${profile.gpuPolicies.size} GPU",
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
           },
@@ -550,35 +710,6 @@ private fun ProfileSelector(
             onSelected(profile.id)
           },
         )
-      }
-    }
-  }
-}
-
-@Composable
-private fun BootStatusCard(status: ProfileBootApplyStatus, modifier: Modifier = Modifier) {
-  val result = status.lastResult ?: return
-  val resultColor =
-    when (result) {
-      ProfileBootApplyResult.SUCCESS -> MaterialTheme.colorScheme.primary
-      ProfileBootApplyResult.FAILED -> MaterialTheme.colorScheme.error
-      ProfileBootApplyResult.SKIPPED -> MaterialTheme.colorScheme.secondary
-    }
-
-  Card(modifier = modifier.fillMaxWidth()) {
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      Text(text = "Last boot apply", style = MaterialTheme.typography.titleMedium)
-      Text(
-        text = result.toLabel(),
-        color = resultColor,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-      )
-      status.lastAttemptAtEpochMs?.let { attemptTime ->
-        Text(text = formatRelativeTime(attemptTime), style = MaterialTheme.typography.bodySmall)
-      }
-      status.lastMessage?.let { message ->
-        Text(text = message, style = MaterialTheme.typography.bodySmall)
       }
     }
   }
@@ -649,7 +780,6 @@ private fun SettingsScreenPreview() {
       onDisableSwapNow = {},
       onEnableZramNow = {},
       onRefreshSwap = {},
-      modifier = Modifier.padding(16.dp),
     )
   }
 }

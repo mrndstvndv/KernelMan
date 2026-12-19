@@ -18,14 +18,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -35,14 +39,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -60,6 +64,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -73,11 +78,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,12 +100,19 @@ import com.example.kernelman.bypass.BypassUiState
 import com.example.kernelman.bypass.InstalledAppInfo
 import com.example.kernelman.bypass.ModuleInstallState
 import com.example.kernelman.ui.component.ErrorCard
+import com.example.kernelman.ui.component.KernelCard
+import com.example.kernelman.ui.component.KernelIcons
+import com.example.kernelman.ui.component.KernelTokens
+import com.example.kernelman.ui.component.StatusPill
+import com.example.kernelman.ui.theme.OnStatusGreenContainerDark
+import com.example.kernelman.ui.theme.OnStatusGreenContainerLight
+import com.example.kernelman.ui.theme.StatusGreenContainerDark
+import com.example.kernelman.ui.theme.StatusGreenContainerLight
+import com.example.kernelman.ui.theme.tabular
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-
-private fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 private val BypassFccPresets =
   listOf(
@@ -113,7 +124,7 @@ private val BypassFccPresets =
 
 @Composable
 fun BypassScreen(
-  onBack: () -> Unit,
+  isActiveTab: Boolean = true,
   modifier: Modifier = Modifier,
   viewModel: BypassViewModel = viewModel(),
 ) {
@@ -122,35 +133,40 @@ fun BypassScreen(
   val lifecycleOwner = LocalLifecycleOwner.current
   val context = LocalContext.current
 
+  var isLifecycleResumed by remember {
+    mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+  }
+
   LaunchedEffect(viewModel) {
     viewModel.snackbarMessages.collect { message ->
       snackbarHostState.showSnackbar(message)
     }
   }
 
-  DisposableEffect(lifecycleOwner, viewModel) {
+  DisposableEffect(lifecycleOwner) {
     val observer =
       LifecycleEventObserver { _, event ->
         when (event) {
-          Lifecycle.Event.ON_RESUME -> viewModel.setScreenActive(true)
-          Lifecycle.Event.ON_PAUSE -> viewModel.setScreenActive(false)
+          Lifecycle.Event.ON_RESUME -> isLifecycleResumed = true
+          Lifecycle.Event.ON_PAUSE -> isLifecycleResumed = false
           else -> Unit
         }
       }
     lifecycleOwner.lifecycle.addObserver(observer)
-    if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-      viewModel.setScreenActive(true)
-    }
+    isLifecycleResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
     onDispose {
       lifecycleOwner.lifecycle.removeObserver(observer)
       viewModel.setScreenActive(false)
     }
   }
 
+  LaunchedEffect(isLifecycleResumed, isActiveTab, viewModel) {
+    viewModel.setScreenActive(isLifecycleResumed && isActiveTab)
+  }
+
   BypassScreen(
     state = state,
     snackbarHostState = snackbarHostState,
-    onBack = onBack,
     onRefreshAll = viewModel::refreshAll,
     onInstallOrUpdate = viewModel::installOrUpdateModule,
     onUninstall = viewModel::uninstallModule,
@@ -196,7 +212,6 @@ fun BypassScreen(
 internal fun BypassScreen(
   state: BypassUiState,
   snackbarHostState: SnackbarHostState,
-  onBack: () -> Unit,
   onRefreshAll: () -> Unit,
   onInstallOrUpdate: () -> Unit,
   onUninstall: () -> Unit,
@@ -221,6 +236,14 @@ internal fun BypassScreen(
   var showRebootConfirm by remember { mutableStateOf(false) }
   var showUninstallConfirm by remember { mutableStateOf(false) }
   var showAppPickerSheet by remember { mutableStateOf(false) }
+  val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
+  val moduleNeedsAttention =
+    when (val ms = state.moduleState) {
+      is ModuleInstallState.NotInstalled -> true
+      is ModuleInstallState.PendingReboot -> true
+      is ModuleInstallState.Installed -> ms.isPendingRemove || ms.isDisabled || ms.updateAvailable
+    }
 
   if (state.showRebootPrompt || showRebootConfirm) {
     AlertDialog(
@@ -303,20 +326,54 @@ internal fun BypassScreen(
   }
 
   Scaffold(
-    modifier = modifier,
+    modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+    contentWindowInsets = WindowInsets.statusBars,
     topBar = {
       TopAppBar(
-        title = { Text(text = "Bypass Charging") },
-        navigationIcon = { TextButton(onClick = onBack) { Text(text = "Back") } },
+        title = {
+          Text(
+            text = "Bypass",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+          )
+        },
         actions = {
-          TextButton(onClick = onRefreshAll, enabled = !state.isActionInFlight) {
-            Text(text = "Refresh")
+          if (onAddQuickSettingsTile != null) {
+            IconButton(
+              onClick = onAddQuickSettingsTile,
+              enabled = !state.isActionInFlight,
+            ) {
+              Icon(
+                imageVector = KernelIcons.QuickTile,
+                contentDescription = "Add Quick Settings tile",
+              )
+            }
+          }
+          IconButton(
+            onClick = onRefreshAll,
+            enabled = !state.isActionInFlight,
+          ) {
+            Icon(
+              imageVector = KernelIcons.Refresh,
+              contentDescription = "Refresh bypass telemetry",
+            )
           }
         },
+        colors =
+          TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+          ),
+        scrollBehavior = scrollBehavior,
       )
     },
-    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-    containerColor = MaterialTheme.colorScheme.background,
+    snackbarHost = {
+      SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier.navigationBarsPadding().padding(bottom = 92.dp),
+      )
+    },
+    containerColor = MaterialTheme.colorScheme.surface,
   ) { innerPadding ->
     if (state.isLoading && state.status == null) {
       Box(
@@ -327,17 +384,24 @@ internal fun BypassScreen(
       }
     } else {
       LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize().padding(innerPadding),
+        contentPadding =
+          PaddingValues(
+            start = KernelTokens.ScreenHorizontalPadding,
+            end = KernelTokens.ScreenHorizontalPadding,
+            top = 8.dp,
+            bottom = KernelTokens.FloatingNavClearance,
+          ),
+        verticalArrangement = Arrangement.spacedBy(KernelTokens.CardGap),
       ) {
         if (state.isActionInFlight) {
-          item {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+          item(key = "bypass_progress") {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(CircleShape))
           }
         }
 
         state.errorMessage?.let { errorMessage ->
-          item {
+          item(key = "bypass_error") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
               ErrorCard(message = errorMessage)
               Button(onClick = onRefreshAll, modifier = Modifier.fillMaxWidth()) {
@@ -348,7 +412,7 @@ internal fun BypassScreen(
         }
 
         if (state.crDroidConflictDetected) {
-          item {
+          item(key = "crdroid_conflict") {
             CrDroidConflictBanner(
               onOpenBatterySettings = onOpenBatterySettings,
               onRecheck = onRecheckConflict,
@@ -356,42 +420,29 @@ internal fun BypassScreen(
           }
         }
 
-        item {
-          ModuleStatusCard(
-            moduleState = state.moduleState,
-            isBusy = state.isActionInFlight,
-            onInstallOrUpdate = onInstallOrUpdate,
-            onRequestReboot = { showRebootConfirm = true },
-            onRequestUninstall = { showUninstallConfirm = true },
-          )
+        if (moduleNeedsAttention) {
+          item(key = "module_setup") {
+            ModuleSetupCard(
+              moduleState = state.moduleState,
+              isBusy = state.isActionInFlight,
+              onInstallOrUpdate = onInstallOrUpdate,
+              onRequestReboot = { showRebootConfirm = true },
+            )
+          }
         }
 
         state.status?.let { status ->
-          item {
-            LiveTelemetryCard(
+          item(key = "bypass_hero") {
+            BypassHeroCard(
               status = status,
               isModuleActive = state.isModuleActive,
-              isBusy = state.isActionInFlight,
-              onToggleDaemon = onToggleDaemon,
-            )
-          }
-
-          item {
-            BypassModeAndSafetyCard(
-              status = status,
-              isModuleActive = state.isModuleActive,
-              supportsConfigCli = state.supportsConfigCli,
               isBusy = state.isActionInFlight,
               onSelectMode = onSelectMode,
               onApplyChargeLimit = onApplyChargeLimit,
-              onUpdateThermalLimits = onUpdateThermalLimits,
-              onSelectBypassFcc = onSelectBypassFcc,
-              onEmergencyRestore = onEmergencyRestore,
-              onAddQuickSettingsTile = onAddQuickSettingsTile,
             )
           }
 
-          item {
+          item(key = "auto_game_bypass") {
             AutoGameBypassCard(
               status = status,
               installedApps = state.installedApps,
@@ -405,19 +456,25 @@ internal fun BypassScreen(
               },
             )
           }
-        }
 
-        if (state.isModuleActive) {
-          item {
-            DaemonLogCard(
-              logTail = state.daemonLogTail,
-              isLoading = state.isLoadingLog,
-              onRefresh = onRefreshLog,
+          item(key = "safety_advanced") {
+            SafetyAndAdvancedCard(
+              status = status,
+              moduleState = state.moduleState,
+              isModuleActive = state.isModuleActive,
+              supportsConfigCli = state.supportsConfigCli,
+              isBusy = state.isActionInFlight,
+              daemonLogTail = state.daemonLogTail,
+              isLoadingLog = state.isLoadingLog,
+              onUpdateThermalLimits = onUpdateThermalLimits,
+              onSelectBypassFcc = onSelectBypassFcc,
+              onToggleDaemon = onToggleDaemon,
+              onRefreshLog = onRefreshLog,
+              onRequestUninstall = { showUninstallConfirm = true },
+              onEmergencyRestore = onEmergencyRestore,
             )
           }
         }
-
-        item { Spacer(modifier = Modifier.height(16.dp)) }
       }
     }
   }
@@ -428,46 +485,38 @@ private fun CrDroidConflictBanner(
   onOpenBatterySettings: () -> Unit,
   onRecheck: () -> Unit,
 ) {
-  Card(
-    modifier = Modifier.fillMaxWidth(),
-    colors =
-      CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-      ),
+  KernelCard(
+    containerColor = MaterialTheme.colorScheme.errorContainer,
+    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+    border = null,
+    verticalSpacing = 10.dp,
   ) {
-    Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Text(
-        text = "crDroid Charging Control Conflict",
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.SemiBold,
-      )
-      Text(
-        text =
-          "Built-in Charging Control is enabled and writes qcom-battery/input_suspend on Poco F6, which causes fake bypass (battery drain) and conflicts with poco_f6_bypass. Turn OFF: Settings → Battery → Charging control.",
-        style = MaterialTheme.typography.bodySmall,
-      )
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(
-          onClick = onOpenBatterySettings,
-          colors =
-            ButtonDefaults.buttonColors(
-              containerColor = MaterialTheme.colorScheme.error,
-              contentColor = MaterialTheme.colorScheme.onError,
-            ),
-        ) {
-          Text(text = "Battery Settings")
-        }
-        OutlinedButton(
-          onClick = onRecheck,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.5f)),
-          colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
-        ) {
-          Text(text = "Re-check")
-        }
+    Text(
+      text = "Charging Control Conflict",
+      style = MaterialTheme.typography.titleMedium,
+      fontWeight = FontWeight.SemiBold,
+    )
+    Text(
+      text = "Built-in crDroid Charging Control conflicts with bypass charging. Disable it in Settings → Battery → Charging control.",
+      style = MaterialTheme.typography.bodySmall,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Button(
+        onClick = onOpenBatterySettings,
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError,
+          ),
+      ) {
+        Text(text = "Battery Settings")
+      }
+      OutlinedButton(
+        onClick = onRecheck,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.5f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+      ) {
+        Text(text = "Re-check")
       }
     }
   }
@@ -475,138 +524,101 @@ private fun CrDroidConflictBanner(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ModuleStatusCard(
+private fun ModuleSetupCard(
   moduleState: ModuleInstallState,
   isBusy: Boolean,
   onInstallOrUpdate: () -> Unit,
   onRequestReboot: () -> Unit,
-  onRequestUninstall: () -> Unit,
 ) {
-  Card(modifier = Modifier.fillMaxWidth()) {
-    Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+  val (badgeText, badgeBg, badgeFg) =
+    when (moduleState) {
+      is ModuleInstallState.NotInstalled ->
+        Triple("Not Installed", MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant)
+      is ModuleInstallState.PendingReboot ->
+        Triple("Reboot Needed", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
+      is ModuleInstallState.Installed ->
+        when {
+          moduleState.isPendingRemove ->
+            Triple("Removing", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+          moduleState.isDisabled ->
+            Triple("Disabled", MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant)
+          else ->
+            Triple("Update Ready", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
+        }
+    }
+
+  val description =
+    when (moduleState) {
+      is ModuleInstallState.NotInstalled ->
+        if (moduleState.rootMethod != null) {
+          "Install bundled module ${BypassModuleManager.BUNDLED_VERSION_NAME} via ${moduleState.rootMethod.displayName} to enable bypass charging & thermal safety."
+        } else {
+          "No KernelSU, APatch, or Magisk installer detected. Telemetry below is read-only."
+        }
+      is ModuleInstallState.PendingReboot ->
+        "Module ${moduleState.stagedVersion} is staged. Reboot to activate the watchdog daemon."
+      is ModuleInstallState.Installed ->
+        when {
+          moduleState.isPendingRemove ->
+            "poco_f6_bypass (${moduleState.version}) is scheduled for removal on next reboot."
+          moduleState.isDisabled ->
+            "poco_f6_bypass (${moduleState.version}) is disabled in your root manager."
+          else ->
+            "Installed ${moduleState.version}. Update to ${BypassModuleManager.BUNDLED_VERSION_NAME} for thermal cutoff tuning and FCC keep-alive."
+        }
+    }
+
+  KernelCard(
+    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    border = null,
+    verticalSpacing = 10.dp,
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = "KernelSU Module",
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.SemiBold,
-        )
-        val (badgeText, badgeContainer, badgeContent) =
-          when (moduleState) {
-            is ModuleInstallState.NotInstalled ->
-              Triple("Not Installed", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
-            is ModuleInstallState.PendingReboot ->
-              Triple("Reboot Required", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
-            is ModuleInstallState.Installed ->
-              when {
-                moduleState.isPendingRemove ->
-                  Triple("Removing", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
-                moduleState.isDisabled ->
-                  Triple("Disabled", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
-                moduleState.updateAvailable ->
-                  Triple("Update Ready", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
-                else ->
-                  Triple("Installed ${moduleState.version}", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
-              }
-          }
-        Surface(
-          shape = RoundedCornerShape(999.dp),
-          color = badgeContainer,
-          contentColor = badgeContent,
-        ) {
-          Text(
-            text = badgeText,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-          )
-        }
-      }
-
-      val description =
-        when (moduleState) {
-          is ModuleInstallState.NotInstalled ->
-            if (moduleState.rootMethod != null) {
-              "Bundled module ${BypassModuleManager.BUNDLED_VERSION_NAME} ready to install via ${moduleState.rootMethod.displayName}. The root watchdog daemon prevents mi_thermald overrides and enforces thermal & unplug safety."
-            } else {
-              "No supported root module installer (KernelSU, APatch, or Magisk) detected. Live telemetry below is read-only."
-            }
-          is ModuleInstallState.PendingReboot ->
-            buildString {
-              append("Module ${moduleState.stagedVersion} is staged in modules_update. Reboot to activate.")
-              moduleState.activeVersion?.let { append(" Currently running $it.") }
-            }
-          is ModuleInstallState.Installed ->
-            when {
-              moduleState.isPendingRemove ->
-                "poco_f6_bypass (${moduleState.version}) is scheduled for removal on next reboot."
-              moduleState.isDisabled ->
-                "poco_f6_bypass (${moduleState.version}) is installed but disabled in your root manager."
-              moduleState.updateAvailable ->
-                "Installed ${moduleState.version} (code ${moduleState.versionCode}). Bundled ${BypassModuleManager.BUNDLED_VERSION_NAME} adds thermal limit tuning, FCC keep-alive floor, and write-race debouncing."
-              else ->
-                "Active module poco_f6_bypass (${moduleState.version}, code ${moduleState.versionCode}). Syncs directly with bypassctl and KernelSU WebUI."
-            }
-        }
-
       Text(
-        text = description,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        text = "Bypass Module",
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
       )
+      StatusPill(text = badgeText, containerColor = badgeBg, contentColor = badgeFg)
+    }
 
-      FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        when (moduleState) {
-          is ModuleInstallState.NotInstalled -> {
-            Button(
-              onClick = onInstallOrUpdate,
-              enabled = !isBusy && moduleState.rootMethod != null,
-            ) {
-              Text(text = "Install Module (${BypassModuleManager.BUNDLED_VERSION_NAME})")
-            }
+    Text(
+      text = description,
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+    )
+
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      when (moduleState) {
+        is ModuleInstallState.NotInstalled -> {
+          Button(
+            onClick = onInstallOrUpdate,
+            enabled = !isBusy && moduleState.rootMethod != null,
+          ) {
+            Text(text = "Install ${BypassModuleManager.BUNDLED_VERSION_NAME}")
           }
-          is ModuleInstallState.PendingReboot -> {
-            Button(
-              onClick = onRequestReboot,
-              enabled = !isBusy,
-            ) {
-              Text(text = "Reboot Now")
-            }
+        }
+        is ModuleInstallState.PendingReboot -> {
+          Button(onClick = onRequestReboot, enabled = !isBusy) {
+            Text(text = "Reboot Now")
           }
-          is ModuleInstallState.Installed -> {
-            if (moduleState.updateAvailable && !moduleState.isPendingRemove) {
-              Button(
-                onClick = onInstallOrUpdate,
-                enabled = !isBusy,
-              ) {
-                Text(text = "Update to ${BypassModuleManager.BUNDLED_VERSION_NAME}")
-              }
+        }
+        is ModuleInstallState.Installed -> {
+          if (moduleState.isPendingRemove) {
+            Button(onClick = onRequestReboot, enabled = !isBusy) {
+              Text(text = "Reboot to Finish Removal")
             }
-            if (moduleState.isPendingRemove) {
-              Button(
-                onClick = onRequestReboot,
-                enabled = !isBusy,
-              ) {
-                Text(text = "Reboot to Finish Removal")
-              }
-            } else {
-              OutlinedButton(
-                onClick = onRequestUninstall,
-                enabled = !isBusy,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-              ) {
-                Text(text = "Uninstall")
-              }
+          } else if (moduleState.updateAvailable) {
+            Button(onClick = onInstallOrUpdate, enabled = !isBusy) {
+              Text(text = "Update to ${BypassModuleManager.BUNDLED_VERSION_NAME}")
             }
           }
         }
@@ -615,14 +627,22 @@ private fun ModuleStatusCard(
   }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LiveTelemetryCard(
+private fun BypassHeroCard(
   status: BypassStatus,
   isModuleActive: Boolean,
   isBusy: Boolean,
-  onToggleDaemon: () -> Unit,
+  onSelectMode: (BypassMode) -> Unit,
+  onApplyChargeLimit: (Int) -> Unit,
 ) {
   val isDark = isSystemInDarkTheme()
+  val isBypassEngaged = status.isBypassNow || status.isBypassActive
+  val controlsEnabled = isModuleActive && !isBusy
+
+  var sliderLimit by remember(status.chargeLimit) { mutableFloatStateOf(status.chargeLimit.coerceIn(50, 95).toFloat()) }
+  var showLimitEditor by remember(status.bypassMode) { mutableStateOf(status.bypassMode == BypassMode.LIMIT) }
+
   val (pillLabel, pillBg, pillFg) =
     when {
       status.isThermalPaused ->
@@ -637,11 +657,11 @@ private fun LiveTelemetryCard(
           MaterialTheme.colorScheme.errorContainer,
           MaterialTheme.colorScheme.onErrorContainer,
         )
-      status.isBypassNow || status.isBypassActive ->
+      isBypassEngaged ->
         Triple(
           "BYPASS ACTIVE",
-          if (isDark) Color(0xFF14532D) else Color(0xFFDCFCE7),
-          if (isDark) Color(0xFF86EFAC) else Color(0xFF166534),
+          if (isDark) StatusGreenContainerDark else StatusGreenContainerLight,
+          if (isDark) OnStatusGreenContainerDark else OnStatusGreenContainerLight,
         )
       status.isUsbOnline ->
         Triple(
@@ -652,231 +672,71 @@ private fun LiveTelemetryCard(
       else ->
         Triple(
           "UNPLUGGED",
-          MaterialTheme.colorScheme.surfaceVariant,
+          MaterialTheme.colorScheme.surfaceContainerHighest,
           MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 
-  Card(modifier = Modifier.fillMaxWidth()) {
-    Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-          Text(
-            text = "Live Telemetry",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-          )
-          val reasonText =
-            when {
-              status.isReadOnlyFallback -> "Read-only sysfs fallback"
-              status.reason.isNotBlank() && status.reason != "none" -> "Reason: ${status.reason}"
-              else -> "Mode: ${status.bypassMode.label}"
-            }
-          Text(
-            text = reasonText,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-        Surface(
-          shape = RoundedCornerShape(999.dp),
-          color = pillBg,
-          contentColor = pillFg,
-        ) {
-          Text(
-            text = pillLabel,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-          )
-        }
-      }
-
-      // 2-column telemetry grid
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          TelemetryTile(
-            label = "Battery",
-            value = "${status.capacity}%",
-            sub = if (status.isBypassNow) "Bypass held" else status.status,
-            modifier = Modifier.weight(1f),
-          )
-          TelemetryTile(
-            label = "Current",
-            value = "${status.currentMa} mA",
-            sub = status.flowLabel,
-            modifier = Modifier.weight(1f),
-          )
-        }
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          TelemetryTile(
-            label = "Power / Voltage",
-            value = "${status.powerW} W",
-            sub = "${status.voltageV} V",
-            modifier = Modifier.weight(1f),
-          )
-          TelemetryTile(
-            label = "Battery Temp",
-            value = "${status.tempC} °C",
-            sub = "Cutoff ${status.maxTempC} °C",
-            modifier = Modifier.weight(1f),
-          )
-        }
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          TelemetryTile(
-            label = "USB Input",
-            value = if (status.isUsbOnline) status.realType else "Unplugged",
-            sub = if (status.isUsbOnline) "Online" else "No charger",
-            modifier = Modifier.weight(1f),
-          )
-          TelemetryTile(
-            label = "FCC Limit",
-            value = formatFcc(status.fccUa),
-            sub = "${status.fccUa} µA",
-            modifier = Modifier.weight(1f),
-          )
-        }
-      }
-
-      if (isModuleActive) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-              text = "Watchdog Daemon",
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-              text =
-                if (status.isDaemonRunning) {
-                  "Running (PID ${status.daemonPid})"
-                } else {
-                  "Stopped"
-                },
-              style = MaterialTheme.typography.bodyMedium.tabular(),
-              fontWeight = FontWeight.Medium,
-            )
-          }
-          FilledTonalButton(
-            onClick = onToggleDaemon,
-            enabled = !isBusy,
-          ) {
-            Text(text = if (status.isDaemonRunning) "Stop" else "Start")
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun TelemetryTile(
-  label: String,
-  value: String,
-  sub: String,
-  modifier: Modifier = Modifier,
-) {
-  Surface(
-    modifier = modifier,
-    shape = RoundedCornerShape(12.dp),
-    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+  KernelCard(
+    shape = RoundedCornerShape(KernelTokens.HeroCornerRadius),
+    contentPadding = PaddingValues(18.dp),
+    verticalSpacing = 14.dp,
   ) {
-    Column(
-      modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-      verticalArrangement = Arrangement.spacedBy(2.dp),
+    // Status headline row
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.Top,
     ) {
-      Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      Text(
-        text = value,
-        style = MaterialTheme.typography.titleMedium.tabular(),
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Text(
-        text = sub,
-        style = MaterialTheme.typography.labelSmall.tabular(),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-  }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun BypassModeAndSafetyCard(
-  status: BypassStatus,
-  isModuleActive: Boolean,
-  supportsConfigCli: Boolean,
-  isBusy: Boolean,
-  onSelectMode: (BypassMode) -> Unit,
-  onApplyChargeLimit: (Int) -> Unit,
-  onUpdateThermalLimits: (Int, Int) -> Unit,
-  onSelectBypassFcc: (Int) -> Unit,
-  onEmergencyRestore: () -> Unit,
-  onAddQuickSettingsTile: (() -> Unit)? = null,
-) {
-  var sliderLimit by remember(status.chargeLimit) { mutableFloatStateOf(status.chargeLimit.coerceIn(50, 95).toFloat()) }
-  var showLimitEditor by remember(status.bypassMode) { mutableStateOf(status.bypassMode == BypassMode.LIMIT) }
-
-  var draftMaxTemp by remember(status.maxTempC) { mutableFloatStateOf(status.maxTempC.coerceIn(38, 45).toFloat()) }
-  var draftResumeTemp by remember(status.resumeTempC) {
-    mutableFloatStateOf(status.resumeTempC.coerceIn(34, 41).toFloat())
-  }
-
-  val controlsEnabled = isModuleActive && !isBusy
-
-  Card(modifier = Modifier.fillMaxWidth()) {
-    Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-          text = "Bypass Mode & Safety",
-          style = MaterialTheme.typography.titleMedium,
+          text = "${status.capacity}%",
+          style = MaterialTheme.typography.displaySmall.tabular(),
           fontWeight = FontWeight.SemiBold,
         )
-        if (onAddQuickSettingsTile != null) {
-          TextButton(onClick = onAddQuickSettingsTile) {
-            Text(text = "Add QS Tile")
-          }
-        }
+        Text(
+          text = "${status.currentMa} mA · ${status.powerW} W · ${status.flowLabel}",
+          style = MaterialTheme.typography.bodyMedium.tabular(),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
       }
+      StatusPill(text = pillLabel, containerColor = pillBg, contentColor = pillFg)
+    }
 
+    // Compact 3-stat vitals strip
+    Surface(
+      shape = RoundedCornerShape(KernelTokens.InnerTileCornerRadius),
+      color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        CompactVitalStat(
+          label = "Temp",
+          value = "${status.tempC}°C",
+          sub = "Max ${status.maxTempC}°C",
+          modifier = Modifier.weight(1f),
+        )
+        CompactVitalStat(
+          label = "USB",
+          value = if (status.isUsbOnline) status.realType else "None",
+          sub = "${status.voltageV} V",
+          modifier = Modifier.weight(1f),
+        )
+        CompactVitalStat(
+          label = "FCC",
+          value = formatFccShort(status.fccUa),
+          sub = if (status.isBypassNow) "Held" else "Limit",
+          modifier = Modifier.weight(1f),
+        )
+      }
+    }
+
+    // Mode selector right in the hero card
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
       SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
         BypassMode.entries.forEachIndexed { index, mode ->
           SegmentedButton(
@@ -911,7 +771,10 @@ private fun BypassModeAndSafetyCard(
       AnimatedVisibility(visible = showLimitEditor || status.bypassMode == BypassMode.LIMIT) {
         val targetLimit = sliderLimit.roundToInt().coerceIn(50, 95)
         val resumeLimit = (targetLimit - 3).coerceAtLeast(47)
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(
+          modifier = Modifier.padding(top = 4.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -925,6 +788,7 @@ private fun BypassModeAndSafetyCard(
             FilledTonalButton(
               onClick = { onApplyChargeLimit(targetLimit) },
               enabled = controlsEnabled,
+              contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             ) {
               Text(text = "Apply")
             }
@@ -938,131 +802,40 @@ private fun BypassModeAndSafetyCard(
           )
         }
       }
-
-      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-      // Thermal Safety & Keep-Alive Settings
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-          text = "Thermal Guard & Keep-Alive",
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.SemiBold,
-        )
-
-        if (isModuleActive && !supportsConfigCli) {
-          Text(
-            text = "Update the installed module to ${BypassModuleManager.BUNDLED_VERSION_NAME} to customize thermal cutoff temperatures and FCC keep-alive floor.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-
-        val configEnabled = controlsEnabled && supportsConfigCli
-        val maxTempInt = draftMaxTemp.roundToInt().coerceIn(38, 45)
-        val resumeTempInt = draftResumeTemp.roundToInt().coerceIn(34, (maxTempInt - 1).coerceAtLeast(34))
-        val thermalDirty = maxTempInt != status.maxTempC || resumeTempInt != status.resumeTempC
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Text(
-            text = "Max Temp Cutoff",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Text(
-            text = "$maxTempInt °C",
-            style = MaterialTheme.typography.bodyMedium.tabular(),
-            fontWeight = FontWeight.SemiBold,
-          )
-        }
-        Slider(
-          value = draftMaxTemp,
-          onValueChange = { newVal ->
-            draftMaxTemp = newVal
-            val newMax = newVal.roundToInt()
-            if (draftResumeTemp.roundToInt() >= newMax) {
-              draftResumeTemp = (newMax - 1).coerceAtLeast(34).toFloat()
-            }
-          },
-          valueRange = 38f..45f,
-          steps = 6,
-          enabled = configEnabled,
-        )
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Text(
-            text = "Resume Temp",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Text(
-            text = "$resumeTempInt °C",
-            style = MaterialTheme.typography.bodyMedium.tabular(),
-            fontWeight = FontWeight.SemiBold,
-          )
-        }
-        Slider(
-          value = draftResumeTemp.coerceAtMost((maxTempInt - 1).coerceAtLeast(34).toFloat()),
-          onValueChange = { draftResumeTemp = it },
-          valueRange = 34f..41f,
-          steps = 6,
-          enabled = configEnabled,
-        )
-
-        if (thermalDirty && configEnabled) {
-          FilledTonalButton(
-            onClick = { onUpdateThermalLimits(maxTempInt, resumeTempInt) },
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Text(text = "Save Thermal Limits ($maxTempInt°C / $resumeTempInt°C)")
-          }
-        }
-
-        Spacer(modifier = Modifier.height(2.dp))
-
-        Text(
-          text = "Bypass FCC Floor",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row(
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          BypassFccPresets.forEach { (fccUa, label) ->
-            FilterChip(
-              selected = status.bypassFcc == fccUa,
-              onClick = { onSelectBypassFcc(fccUa) },
-              label = { Text(text = label) },
-              enabled = configEnabled,
-            )
-          }
-        }
-        Text(
-          text =
-            "Keep at 0 mA for true zero-current bypass. A 200–500 mA floor can keep PD hub coolers (like GameSir X3 Pro) awake during low-draw menus if idle PD resets occur.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-
-      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-      OutlinedButton(
-        onClick = onEmergencyRestore,
-        enabled = !isBusy,
-        modifier = Modifier.fillMaxWidth(),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
-      ) {
-        Text(text = "Emergency Restore Normal Charging")
-      }
     }
+  }
+}
+
+@Composable
+private fun CompactVitalStat(
+  label: String,
+  value: String,
+  sub: String,
+  modifier: Modifier = Modifier,
+) {
+  Column(
+    modifier = modifier.padding(horizontal = 4.dp),
+    verticalArrangement = Arrangement.spacedBy(1.dp),
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text(
+      text = value,
+      style = MaterialTheme.typography.titleSmall.tabular(),
+      fontWeight = FontWeight.SemiBold,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+    Text(
+      text = sub,
+      style = MaterialTheme.typography.labelSmall.tabular(),
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
   }
 }
 
@@ -1080,74 +853,406 @@ private fun AutoGameBypassCard(
   val appLabels = remember(installedApps) { installedApps.associateBy { it.packageName } }
   val configuredPackages = status.gamePackageList
 
-  Card(modifier = Modifier.fillMaxWidth()) {
-    Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+  KernelCard(verticalSpacing = 12.dp) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
     ) {
       Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.weight(1f).padding(end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+        Surface(
+          shape = CircleShape,
+          color =
+            if (status.isAutoGameBypassEnabled) {
+              MaterialTheme.colorScheme.secondaryContainer
+            } else {
+              MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+          contentColor =
+            if (status.isAutoGameBypassEnabled) {
+              MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+              MaterialTheme.colorScheme.onSurfaceVariant
+            },
+          modifier = Modifier.size(40.dp),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = KernelIcons.Gamepad,
+              contentDescription = null,
+              modifier = Modifier.size(20.dp),
+            )
+          }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
           Text(
             text = "Auto Game Bypass",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
           )
           Text(
-            text = "Activates bypass only while a selected game or emulator is in the foreground.",
+            text =
+              if (configuredPackages.isEmpty()) {
+                "Bypass only while selected apps are open"
+              } else {
+                "${configuredPackages.size} ${if (configuredPackages.size == 1) "app" else "apps"} configured"
+              },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        Switch(
-          checked = status.isAutoGameBypassEnabled,
-          onCheckedChange = onToggleAutoGameBypass,
-          enabled = controlsEnabled,
-        )
       }
 
-      Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+      Switch(
+        checked = status.isAutoGameBypassEnabled,
+        onCheckedChange = onToggleAutoGameBypass,
+        enabled = controlsEnabled,
+      )
+    }
+
+    if (configuredPackages.isNotEmpty()) {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        configuredPackages.forEach { pkg ->
+          val info = appLabels[pkg]
+          ConfiguredGameRow(
+            packageName = pkg,
+            label = info?.label,
+            enabled = controlsEnabled,
+            onRemove = { onRemovePackage(pkg) },
+          )
+        }
+      }
+    }
+
+    FilledTonalButton(
+      onClick = onOpenAppPicker,
+      enabled = controlsEnabled,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Text(
+        text = if (configuredPackages.isEmpty()) "Select games & apps" else "Manage games & apps",
+      )
+    }
+  }
+}
+
+@Composable
+private fun SafetyAndAdvancedCard(
+  status: BypassStatus,
+  moduleState: ModuleInstallState,
+  isModuleActive: Boolean,
+  supportsConfigCli: Boolean,
+  isBusy: Boolean,
+  daemonLogTail: String,
+  isLoadingLog: Boolean,
+  onUpdateThermalLimits: (Int, Int) -> Unit,
+  onSelectBypassFcc: (Int) -> Unit,
+  onToggleDaemon: () -> Unit,
+  onRefreshLog: () -> Unit,
+  onRequestUninstall: () -> Unit,
+  onEmergencyRestore: () -> Unit,
+) {
+  var expanded by remember { mutableStateOf(false) }
+  var logExpanded by remember { mutableStateOf(false) }
+
+  var draftMaxTemp by remember(status.maxTempC) { mutableFloatStateOf(status.maxTempC.coerceIn(38, 45).toFloat()) }
+  var draftResumeTemp by remember(status.resumeTempC) {
+    mutableFloatStateOf(status.resumeTempC.coerceIn(34, 41).toFloat())
+  }
+
+  val controlsEnabled = isModuleActive && !isBusy
+  val configEnabled = controlsEnabled && supportsConfigCli
+
+  val summaryLine =
+    buildString {
+      append("Cutoff ${status.maxTempC}°C")
+      append(" · FCC ${formatFccShort(status.bypassFcc.toLong())}")
+      if (isModuleActive) {
+        append(if (status.isDaemonRunning) " · Daemon on" else " · Daemon off")
+      }
+    }
+
+  KernelCard(verticalSpacing = 12.dp) {
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clickable { expanded = !expanded },
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Row(
+        modifier = Modifier.weight(1f).padding(end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Text(
-          text =
-            "Recommended for GameSir X3 Pro & PD coolers: leaving Mode on Normal and enabling Auto Game Bypass keeps normal charging at idle (preventing low-current PD resets) and locks 0 mA only while gaming.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(12.dp),
-        )
-      }
-
-      if (configuredPackages.isEmpty()) {
-        Text(
-          text = "No games or apps selected yet.",
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      } else {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          configuredPackages.forEach { pkg ->
-            val info = appLabels[pkg]
-            ConfiguredGameRow(
-              packageName = pkg,
-              label = info?.label,
-              enabled = controlsEnabled,
-              onRemove = { onRemovePackage(pkg) },
+        Surface(
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.surfaceContainerHigh,
+          contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(40.dp),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = KernelIcons.Shield,
+              contentDescription = null,
+              modifier = Modifier.size(20.dp),
             )
           }
         }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = "Safety & Advanced",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Text(
+            text = summaryLine,
+            style = MaterialTheme.typography.bodySmall.tabular(),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
       }
+      Icon(
+        imageVector = if (expanded) KernelIcons.ExpandLess else KernelIcons.ExpandMore,
+        contentDescription = if (expanded) "Collapse" else "Expand",
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
 
-      FilledTonalButton(
-        onClick = onOpenAppPicker,
-        enabled = controlsEnabled,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Text(text = "Select Games / Apps")
+    AnimatedVisibility(visible = expanded) {
+      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+        // Thermal Guard
+        val maxTempInt = draftMaxTemp.roundToInt().coerceIn(38, 45)
+        val resumeTempInt = draftResumeTemp.roundToInt().coerceIn(34, (maxTempInt - 1).coerceAtLeast(34))
+        val thermalDirty = maxTempInt != status.maxTempC || resumeTempInt != status.resumeTempC
+
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+            text = "Thermal Guard",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+          )
+          if (isModuleActive && !supportsConfigCli) {
+            Text(
+              text = "Update to ${BypassModuleManager.BUNDLED_VERSION_NAME} to edit thermal cutoffs & FCC floor.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+              text = "Max temp cutoff",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+              text = "$maxTempInt °C",
+              style = MaterialTheme.typography.bodyMedium.tabular(),
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+          Slider(
+            value = draftMaxTemp,
+            onValueChange = { newVal ->
+              draftMaxTemp = newVal
+              val newMax = newVal.roundToInt()
+              if (draftResumeTemp.roundToInt() >= newMax) {
+                draftResumeTemp = (newMax - 1).coerceAtLeast(34).toFloat()
+              }
+            },
+            valueRange = 38f..45f,
+            steps = 6,
+            enabled = configEnabled,
+          )
+
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+              text = "Resume temp",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+              text = "$resumeTempInt °C",
+              style = MaterialTheme.typography.bodyMedium.tabular(),
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+          Slider(
+            value = draftResumeTemp.coerceAtMost((maxTempInt - 1).coerceAtLeast(34).toFloat()),
+            onValueChange = { draftResumeTemp = it },
+            valueRange = 34f..41f,
+            steps = 6,
+            enabled = configEnabled,
+          )
+
+          if (thermalDirty && configEnabled) {
+            FilledTonalButton(
+              onClick = { onUpdateThermalLimits(maxTempInt, resumeTempInt) },
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(text = "Save thermal limits ($maxTempInt°C / $resumeTempInt°C)")
+            }
+          }
+        }
+
+        // Bypass FCC floor
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = "Bypass FCC Floor",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            BypassFccPresets.forEach { (fccUa, label) ->
+              FilterChip(
+                selected = status.bypassFcc == fccUa,
+                onClick = { onSelectBypassFcc(fccUa) },
+                label = { Text(text = label) },
+                enabled = configEnabled,
+              )
+            }
+          }
+          Text(
+            text = "0 mA gives true zero-current bypass. Use 200–500 mA only if a PD hub cooler disconnects at idle.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+
+        if (isModuleActive) {
+          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+          // Watchdog Daemon
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                text = "Watchdog Daemon",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+              )
+              Text(
+                text =
+                  if (status.isDaemonRunning) {
+                    "Running · PID ${status.daemonPid}"
+                  } else {
+                    "Stopped"
+                  },
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            FilledTonalButton(onClick = onToggleDaemon, enabled = !isBusy) {
+              Text(text = if (status.isDaemonRunning) "Stop" else "Start")
+            }
+          }
+
+          // Installed Module Info + Uninstall
+          if (moduleState is ModuleInstallState.Installed && !moduleState.isPendingRemove) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                  text = "Module",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                  text = "poco_f6_bypass ${moduleState.version}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              TextButton(
+                onClick = onRequestUninstall,
+                enabled = !isBusy,
+              ) {
+                Text(text = "Uninstall", color = MaterialTheme.colorScheme.error)
+              }
+            }
+          }
+
+          // Daemon Log viewer
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .clickable {
+                    val next = !logExpanded
+                    logExpanded = next
+                    if (next && daemonLogTail.isBlank()) onRefreshLog()
+                  },
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "Daemon Log",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+              )
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                if (logExpanded) {
+                  TextButton(onClick = onRefreshLog, enabled = !isLoadingLog) {
+                    Text(text = if (isLoadingLog) "Loading…" else "Refresh")
+                  }
+                }
+                Icon(
+                  imageVector = if (logExpanded) KernelIcons.ExpandLess else KernelIcons.ExpandMore,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+
+            AnimatedVisibility(visible = logExpanded) {
+              Surface(
+                shape = RoundedCornerShape(KernelTokens.InnerTileCornerRadius),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  text = daemonLogTail.ifBlank { if (isLoadingLog) "Loading bypassd.log…" else "(Log is empty)" },
+                  style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.padding(12.dp),
+                )
+              }
+            }
+          }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+        OutlinedButton(
+          onClick = onEmergencyRestore,
+          enabled = !isBusy,
+          modifier = Modifier.fillMaxWidth(),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f)),
+        ) {
+          Text(text = "Emergency Restore Normal Charging")
+        }
       }
     }
   }
@@ -1177,11 +1282,11 @@ private fun ConfiguredGameRow(
     }
 
   Surface(
-    shape = RoundedCornerShape(12.dp),
+    shape = RoundedCornerShape(KernelTokens.InnerTileCornerRadius),
     color = MaterialTheme.colorScheme.surfaceContainerHigh,
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+      modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       AppIconAvatar(packageName = packageName, label = resolvedLabel ?: packageName)
@@ -1202,11 +1307,17 @@ private fun ConfiguredGameRow(
           overflow = TextOverflow.Ellipsis,
         )
       }
-      TextButton(
+      IconButton(
         onClick = onRemove,
         enabled = enabled,
+        modifier = Modifier.size(36.dp),
       ) {
-        Text(text = "Remove", color = MaterialTheme.colorScheme.error)
+        Icon(
+          imageVector = KernelIcons.Close,
+          contentDescription = "Remove app",
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(18.dp),
+        )
       }
     }
   }
@@ -1258,18 +1369,37 @@ private fun AppPickerBottomSheet(
           style = MaterialTheme.typography.titleLarge,
           fontWeight = FontWeight.SemiBold,
         )
-        Text(
+        StatusPill(
           text = "${selectedPackages.size} selected",
-          style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.primary,
+          containerColor = MaterialTheme.colorScheme.primaryContainer,
+          contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         )
       }
 
       OutlinedTextField(
         value = searchQuery,
         onValueChange = { searchQuery = it },
-        label = { Text(text = "Search app or package name") },
+        placeholder = { Text(text = "Search app or package") },
+        leadingIcon = {
+          Icon(
+            imageVector = KernelIcons.Search,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+          )
+        },
+        trailingIcon = {
+          if (searchQuery.isNotEmpty()) {
+            IconButton(onClick = { searchQuery = "" }) {
+              Icon(
+                imageVector = KernelIcons.Close,
+                contentDescription = "Clear search",
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+        },
         singleLine = true,
+        shape = CircleShape,
         modifier = Modifier.fillMaxWidth(),
       )
 
@@ -1277,7 +1407,7 @@ private fun AppPickerBottomSheet(
         FilterChip(
           selected = !gamesOnly,
           onClick = { gamesOnly = false },
-          label = { Text(text = "All apps (${installedApps.size})") },
+          label = { Text(text = "All (${installedApps.size})") },
         )
         FilterChip(
           selected = gamesOnly,
@@ -1315,7 +1445,7 @@ private fun AppPickerBottomSheet(
               modifier =
                 Modifier
                   .fillMaxWidth()
-                  .clip(RoundedCornerShape(10.dp))
+                  .clip(RoundedCornerShape(12.dp))
                   .clickable {
                     selectedPackages =
                       if (checked) selectedPackages - app.packageName else selectedPackages + app.packageName
@@ -1340,7 +1470,7 @@ private fun AppPickerBottomSheet(
                   )
                   if (app.isGame) {
                     Surface(
-                      shape = RoundedCornerShape(999.dp),
+                      shape = CircleShape,
                       color = MaterialTheme.colorScheme.secondaryContainer,
                       contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     ) {
@@ -1437,76 +1567,7 @@ private fun AppIconAvatar(
   }
 }
 
-@Composable
-private fun DaemonLogCard(
-  logTail: String,
-  isLoading: Boolean,
-  onRefresh: () -> Unit,
-) {
-  var expanded by remember { mutableStateOf(false) }
-
-  Card(modifier = Modifier.fillMaxWidth()) {
-    Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Row(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .clickable {
-              val next = !expanded
-              expanded = next
-              if (next && logTail.isBlank()) onRefresh()
-            },
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = "Daemon Log",
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.SemiBold,
-        )
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          if (expanded) {
-            TextButton(onClick = onRefresh, enabled = !isLoading) {
-              Text(text = if (isLoading) "Loading…" else "Refresh")
-            }
-          }
-          TextButton(
-            onClick = {
-              val next = !expanded
-              expanded = next
-              if (next && logTail.isBlank()) onRefresh()
-            },
-          ) {
-            Text(text = if (expanded) "Hide" else "Show")
-          }
-        }
-      }
-
-      AnimatedVisibility(visible = expanded) {
-        Surface(
-          shape = RoundedCornerShape(10.dp),
-          color = MaterialTheme.colorScheme.surfaceContainerHigh,
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Text(
-            text = logTail.ifBlank { if (isLoading) "Loading bypassd.log…" else "(Log is empty)" },
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(12.dp),
-          )
-        }
-      }
-    }
-  }
-}
-
-private fun formatFcc(fccUa: Long): String {
+private fun formatFccShort(fccUa: Long): String {
   val ma = fccUa / 1000L
   return String.format(Locale.US, "%,d mA", ma)
 }
