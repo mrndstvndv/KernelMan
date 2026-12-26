@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.navigation3.runtime.NavKey
 import com.example.kernelman.bypass.BypassTileService
+import com.example.kernelman.ui.Battery
 import com.example.kernelman.ui.BypassCharging
 import com.example.kernelman.ui.MainNavigation
 import com.example.kernelman.ui.Thermal
@@ -56,6 +57,7 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun resolveTileDestination(intent: Intent?): NavKey? {
+    if (intent?.getStringExtra(EXTRA_DESTINATION) == DESTINATION_BATTERY) return Battery
     if (intent?.action != TileService.ACTION_QS_TILE_PREFERENCES) return null
     val component =
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -68,5 +70,10 @@ class MainActivity : ComponentActivity() {
       BypassTileService::class.java.name -> BypassCharging
       else -> Thermal
     }
+  }
+
+  companion object {
+    const val EXTRA_DESTINATION = "com.example.kernelman.extra.DESTINATION"
+    const val DESTINATION_BATTERY = "battery"
   }
 }

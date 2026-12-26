@@ -8,6 +8,8 @@ import androidx.work.BackoffPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import com.example.kernelman.battery.BatteryMonitorPreferences
+import com.example.kernelman.battery.BatteryMonitorService
 import com.example.kernelman.profile.CpuProfileRepository
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -25,18 +27,33 @@ class BootCompletedReceiver : BroadcastReceiver() {
   }
 
   override fun onReceive(context: Context, intent: Intent) {
-    if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+    val isBoot = intent.action == Intent.ACTION_BOOT_COMPLETED
+    if (!isBoot && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
 
     val pendingResult = goAsync()
     val applicationContext = context.applicationContext
     CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
       try {
-        scheduleBootApplyIfEnabled(applicationContext)
+        startBatteryMonitorIfEnabled(applicationContext, isBoot)
+        if (isBoot) scheduleBootApplyIfEnabled(applicationContext)
       } catch (throwable: Throwable) {
         Log.e(tag, "Failed to schedule boot apply", throwable)
       } finally {
         pendingResult.finish()
       }
+    }
+  }
+
+  /** Both broadcasts exempt the app from background start limits. An update stops the service, so it resumes too. */
+  private suspend fun startBatteryMonitorIfEnabled(context: Context, isBoot: Boolean) {
+    try {
+      val preferences = BatteryMonitorPreferences(context).preferences.first()
+      if (preferences.monitoringEnabled && (preferences.startOnBoot || !isBoot)) {
+        BatteryMonitorService.start(context)
+      }
+    } catch (throwable: Throwable) {
+      // Must never get in the way of applying the boot profile. Opening the app resumes monitoring.
+      Log.e(tag, "Failed to start battery monitor", throwable)
     }
   }
 

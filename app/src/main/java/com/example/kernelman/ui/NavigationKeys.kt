@@ -7,6 +7,8 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object Settings : NavKey
 
+@Serializable data object Battery : NavKey
+
 @Serializable data object Thermal : NavKey
 
 @Serializable data object BypassCharging : NavKey

@@ -24,9 +24,12 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
+import com.example.kernelman.battery.BatteryMonitorService
 import com.example.kernelman.thermal.ThermalOverlayService
 import com.example.kernelman.ui.component.FloatingNavBar
 import com.example.kernelman.ui.component.TopLevelTab
+import com.example.kernelman.ui.screen.BatteryScreen
+import com.example.kernelman.ui.screen.BatteryViewModel
 import com.example.kernelman.ui.screen.BypassScreen
 import com.example.kernelman.ui.screen.BypassViewModel
 import com.example.kernelman.ui.screen.CpuScreen
@@ -50,6 +53,7 @@ fun MainNavigation(
 
   // Share top-level ViewModels at Activity scope so tab switches stay instant and preserve state.
   val cpuViewModel: CpuViewModel = viewModel()
+  val batteryViewModel: BatteryViewModel = viewModel()
   val thermalViewModel: ThermalViewModel = viewModel()
   val bypassViewModel: BypassViewModel = viewModel()
 
@@ -92,6 +96,16 @@ fun MainNavigation(
                   onAddProfile = { backStack.add(ConfigureProfile(profileId = null)) },
                   onEditProfile = { profileId -> backStack.add(ConfigureProfile(profileId = profileId)) },
                   viewModel = cpuViewModel,
+                  modifier = Modifier.fillMaxSize(),
+                )
+              }
+            }
+
+            if (TopLevelTab.BATTERY in visitedTabs) {
+              KeepAliveTabSlot(selected = selectedTab == TopLevelTab.BATTERY) {
+                BatteryScreen(
+                  isActiveTab = isAtRoot && selectedTab == TopLevelTab.BATTERY,
+                  viewModel = batteryViewModel,
                   modifier = Modifier.fillMaxSize(),
                 )
               }
@@ -184,6 +198,7 @@ private fun FloatingNavDock(
   bypassViewModel: BypassViewModel,
   modifier: Modifier = Modifier,
 ) {
+  val isBatteryMonitorRunning by BatteryMonitorService.isRunning.collectAsStateWithLifecycle()
   val isOverlayRunning by ThermalOverlayService.isRunning.collectAsStateWithLifecycle()
   val isBypassActiveFlow =
     remember(bypassViewModel) {
@@ -204,6 +219,7 @@ private fun FloatingNavDock(
   FloatingNavBar(
     selectedTab = selectedTab,
     onSelectTab = onSelectTab,
+    batteryActiveDot = isBatteryMonitorRunning,
     monitorActiveDot = isOverlayRunning,
     bypassActiveDot = isBypassActive,
     showAddFab = selectedTab == TopLevelTab.HOME,
@@ -215,6 +231,7 @@ private fun FloatingNavDock(
 
 private fun NavKey?.toTopLevelTab(): TopLevelTab =
   when (this) {
+    Battery -> TopLevelTab.BATTERY
     Thermal -> TopLevelTab.MONITOR
     BypassCharging -> TopLevelTab.BYPASS
     else -> TopLevelTab.HOME

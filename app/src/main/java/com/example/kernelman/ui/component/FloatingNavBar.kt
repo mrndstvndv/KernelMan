@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 enum class TopLevelTab(
   val label: String,
@@ -50,6 +51,7 @@ enum class TopLevelTab(
   val unselectedIcon: ImageVector,
 ) {
   HOME("Home", KernelIcons.HomeFilled, KernelIcons.HomeOutlined),
+  BATTERY("Battery", KernelIcons.BatteryFilled, KernelIcons.BatteryOutlined),
   MONITOR("Monitor", KernelIcons.MonitorFilled, KernelIcons.MonitorOutlined),
   BYPASS("Bypass", KernelIcons.BypassFilled, KernelIcons.BypassOutlined),
 }
@@ -59,6 +61,7 @@ fun FloatingNavBar(
   selectedTab: TopLevelTab,
   onSelectTab: (TopLevelTab) -> Unit,
   modifier: Modifier = Modifier,
+  batteryActiveDot: Boolean = false,
   monitorActiveDot: Boolean = false,
   bypassActiveDot: Boolean = false,
   showAddFab: Boolean = false,
@@ -107,7 +110,7 @@ fun FloatingNavBar(
       modifier
         .fillMaxWidth()
         .navigationBarsPadding()
-        .padding(horizontal = 18.dp, vertical = 14.dp),
+        .padding(horizontal = 12.dp, vertical = 14.dp),
     contentAlignment = Alignment.Center,
   ) {
     Row(
@@ -118,7 +121,8 @@ fun FloatingNavBar(
         modifier =
           Modifier
             .weight(1f, fill = false)
-            .widthIn(min = 248.dp, max = 296.dp)
+            // With the FAB showing on a 360dp screen the dock gets 262dp, which overrides this minimum.
+            .widthIn(min = 276.dp, max = 336.dp)
             .height(dockHeight),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -128,13 +132,14 @@ fun FloatingNavBar(
       ) {
         Row(
           modifier = Modifier.fillMaxWidth().padding(6.dp),
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          horizontalArrangement = Arrangement.spacedBy(2.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
           TopLevelTab.entries.forEach { tab ->
             val isSelected = tab == selectedTab
             val showDot =
-              (tab == TopLevelTab.MONITOR && monitorActiveDot) ||
+              (tab == TopLevelTab.BATTERY && batteryActiveDot) ||
+                (tab == TopLevelTab.MONITOR && monitorActiveDot) ||
                 (tab == TopLevelTab.BYPASS && bypassActiveDot)
             FloatingNavBarItem(
               tab = tab,
@@ -226,7 +231,7 @@ private fun FloatingNavBarItem(
     )
   val horizontalPad by
     animateDpAsState(
-      targetValue = if (selected) 6.dp else 4.dp,
+      targetValue = if (selected) 4.dp else 2.dp,
       animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
       label = "navPad",
     )
@@ -270,7 +275,7 @@ private fun FloatingNavBarItem(
       }
       Text(
         text = tab.label,
-        style = MaterialTheme.typography.labelMedium,
+        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.1.sp),
         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         color = contentColor,
         maxLines = 1,

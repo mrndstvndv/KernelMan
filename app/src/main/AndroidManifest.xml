@@ -42,6 +42,7 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 
@@ -53,6 +54,34 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Live system temperature and telemetry overlay" />
         </service>
+
+        <service
+            android:name=".battery.BatteryMonitorService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Continuous battery cycle, power drain and thermal history" />
+        </service>
+
+        <!-- Not exported: only root (e.g. adb shell su -c "am broadcast …") can trigger an export. -->
+        <receiver
+            android:name=".battery.BatteryExportReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.kernelman.battery.ACTION_EXPORT_REPORT" />
+            </intent-filter>
+        </receiver>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <service
             android:name=".thermal.OverlayTileService"

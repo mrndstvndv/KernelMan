@@ -1,0 +1,473 @@
+package com.example.kernelman.battery
+
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/** Deterministic rules that turn one cycle's data into calm, plain-English flags with raw evidence attached. */
+object BatteryAnomalyDetector {
+  private const val MAX_APPS_PER_RULE = 3
+  private const val MINUTE_MS = 60_000L
+  private const val HOUR_MS = 60 * MINUTE_MS
+
+  private const val MIN_DRAIN_PCT = 5.0
+  private const val BG_DRAIN_WARNING_PCT = 8.0
+  private const val BG_DRAIN_HIGH_PCT = 15.0
+  private const val BG_CPU_MS_PER_STANDBY_HOUR = 4.0 * MINUTE_MS
+  private const val MIN_BG_CPU_MS = 10 * MINUTE_MS
+
+  private const val WAKELOCK_MS_PER_SCREEN_OFF_HOUR = 5.0 * MINUTE_MS
+  private const val MIN_WAKELOCK_MS = 15 * MINUTE_MS
+  private const val RESTLESS_SLEEP_PCT = 70.0
+  private const val POOR_SLEEP_PCT = 50.0
+
+  private const val MIN_WAKEUPS = 30
+  private const val WAKEUPS_PER_HOUR_WATCH = 20.0
+  private const val WAKEUPS_PER_HOUR_WARNING = 50.0
+
+  private const val POCKET_BATTERY_HIGH_C = 41.0
+  private const val HOT_CHARGE_WARNING_C = 42.0
+  private const val HOT_CHARGE_HIGH_C = 44.0
+  private const val MIN_THROTTLED_CHECKPOINTS = 3
+
+  private const val STANDBY_DRAIN_WARNING = 3.5
+  private const val STANDBY_DRAIN_HIGH = 6.0
+  private const val MIN_STANDBY_WINDOW_MS = 30 * MINUTE_MS
+  private const val MIN_STANDBY_DROP_PCT = 2
+  private const val RUNAWAY_CORE_PCT = 90.0
+
+  private const val BG_NETWORK_BYTES = 100_000_000L
+
+  /** Kernel-side mirrors of app wakelocks or of simply being plugged in; naming them would blame nobody useful. */
+  private val ignoredKernelWakelocks = listOf("PowerManagerService", "ssusb", "usb", "charger", "power-supply", "battery")
+
+  fun detect(detail: CycleDetail, nowMs: Long): List<BatteryAnomaly> {
+    val context = Context(detail, nowMs)
+    return (
+      context.backgroundDrain() +
+        context.sleepBlockers() +
+        context.wakeupStorms() +
+        context.pocketHeat() +
+        context.hotCharging() +
+        context.sustainedHeat() +
+        context.runawayDrain() +
+        context.networkChatter()
+    ).sortedByDescending { it.severity }
+  }
+
+  private class Context(detail: CycleDetail, private val nowMs: Long) {
+    private val cycle = detail.cycle
+    private val samples = detail.samples
+    private val plugSessions = detail.plugSessions
+    private val heatSpikes = detail.heatSpikes
+    private val kernel = detail.kernelWakelocks
+    private val apps = detail.appUsage.filter { it.processName.isEmpty() }
+    private val userApps = apps.filter { !it.isSystem }
+    private val screenOffHours = cycle.screenOffMs.toDouble() / HOUR_MS
+
+    fun backgroundDrain(): List<BatteryAnomaly> {
+      if (cycle.dischargePctTotal < MIN_DRAIN_PCT) return emptyList()
+      return userApps
+        .filter { app ->
+          val busyInStandby =
+            cycle.screenOffMs >= HOUR_MS &&
+              app.bgCpuMs >= MIN_BG_CPU_MS &&
+              app.bgCpuMs / screenOffHours >= BG_CPU_MS_PER_STANDBY_HOUR
+          app.backgroundSharePct >= BG_DRAIN_WARNING_PCT || busyInStandby
+        }.sortedByDescending(AppPowerUsage::backgroundSharePct)
+        .take(MAX_APPS_PER_RULE)
+        .map { app ->
+          val share = app.backgroundSharePct
+          val summary =
+            if (share >= BG_DRAIN_WARNING_PCT) {
+              "${app.name} used ${BatteryFormat.decimal(share, 0)}% of your battery in the background."
+            } else {
+              "${app.name} kept working in the background for ${BatteryFormat.duration(app.bgCpuMs)} of processor time."
+            }
+          anomaly(
+            rule = AnomalyRule.BG_DRAIN,
+            severity = if (share >= BG_DRAIN_HIGH_PCT) AnomalySeverity.HIGH else AnomalySeverity.WARNING,
+            app = app,
+            title = "${app.name} is busy in the background",
+            summary = summary,
+            hint = "Restrict its background battery use in App Info, or force stop it if you aren't using it.",
+            evidence =
+              listOf(
+                "backgroundSharePct" to share,
+                "estimatedMah" to app.estimatedMah,
+                "bgCpuMs" to app.bgCpuMs,
+                "fgCpuMs" to app.fgCpuMs,
+                "screenOffMs" to cycle.screenOffMs,
+              ),
+          )
+        }
+    }
+
+    fun sleepBlockers(): List<BatteryAnomaly> {
+      if (screenOffHours <= 0.0) return emptyList()
+      fun blocks(durationMs: Long) =
+        durationMs >= MIN_WAKELOCK_MS && durationMs / screenOffHours >= WAKELOCK_MS_PER_SCREEN_OFF_HOUR
+
+      val sleepPct = cycle.deepSleepPct
+      val sleptPoorly = cycle.screenOffMs >= HOUR_MS && sleepPct != null && sleepPct < RESTLESS_SLEEP_PCT
+      val severity =
+        if (sleptPoorly && sleepPct < POOR_SLEEP_PCT) AnomalySeverity.HIGH else AnomalySeverity.WARNING
+      val sleepEvidence =
+        listOf<Pair<String, Any?>>(
+          "deepSleepPct" to sleepPct,
+          "awakeScreenOffMs" to cycle.awakeScreenOffMs,
+          "screenOffMs" to cycle.screenOffMs,
+        )
+
+      // A wakelock total includes screen-on time, so an app can't have kept the phone awake for longer than it was awake.
+      val appBlockers =
+        apps
+          .filter { blocks(minOf(it.wakelockMs, cycle.awakeScreenOffMs)) }
+          .sortedByDescending(AppPowerUsage::wakelockMs)
+          .take(MAX_APPS_PER_RULE)
+          .mapIndexed { index, app ->
+            val heldMs = minOf(app.wakelockMs, cycle.awakeScreenOffMs)
+            anomaly(
+              rule = AnomalyRule.SLEEP_BLOCKER,
+              severity = if (index == 0) severity else AnomalySeverity.WARNING,
+              app = app,
+              title = "${app.name} kept your phone awake",
+              summary = "${app.name} kept your phone awake for about ${BatteryFormat.duration(heldMs)} with the screen off.",
+              hint =
+                if (app.isSystem) {
+                  "This is part of Android. Restarting the phone usually clears it if it keeps happening."
+                } else {
+                  "Restrict its background battery use in App Info unless you were playing audio or downloading."
+                },
+              evidence =
+                listOf(
+                  "wakelockMs" to app.wakelockMs,
+                  "topWakelock" to app.topWakelocks.firstOrNull()?.name,
+                  "topWakelockMs" to app.topWakelocks.firstOrNull()?.durationMs,
+                ) + sleepEvidence,
+            )
+          }
+      if (appBlockers.isNotEmpty()) return appBlockers
+
+      val kernelBlocker =
+        kernel
+          .filter { it.kind == WakelockKind.KWL && ignoredKernelWakelocks.none { token -> it.name.contains(token, ignoreCase = true) } }
+          .filter { blocks(it.durationMs) }
+          .maxByOrNull(KernelWakelockDelta::durationMs)
+      if (kernelBlocker == null && !sleptPoorly) return emptyList()
+
+      val restedPct = sleepPct?.let { BatteryFormat.decimal(it, 0) }
+      return listOf(
+        anomaly(
+          rule = AnomalyRule.SLEEP_BLOCKER,
+          severity = severity,
+          processName = kernelBlocker?.name,
+          displayName = if (kernelBlocker != null) "Android hardware driver" else "Standby",
+          title = "Your phone didn't rest well",
+          summary =
+            when {
+              sleptPoorly && kernelBlocker != null ->
+                "Your phone only slept for $restedPct% of its idle time — the “${kernelBlocker.name}” driver kept it awake."
+              sleptPoorly -> "Your phone only slept for $restedPct% of its idle time, with no single app to blame."
+              else ->
+                "The “${kernelBlocker?.name}” driver kept your phone awake for " +
+                  "${BatteryFormat.duration(kernelBlocker?.durationMs ?: 0L)} with the screen off."
+            },
+          hint = "Turning off unused Wi-Fi, Bluetooth, mobile data or location overnight often helps. A restart can too.",
+          evidence =
+            listOf(
+              "kernelWakelock" to kernelBlocker?.name,
+              "kernelWakelockMs" to kernelBlocker?.durationMs,
+            ) + sleepEvidence,
+        ),
+      )
+    }
+
+    fun wakeupStorms(): List<BatteryAnomaly> {
+      if (cycle.screenOffMs < MIN_STANDBY_WINDOW_MS) return emptyList()
+      return userApps
+        .filter { it.alarmWakeups >= MIN_WAKEUPS && it.alarmWakeups / screenOffHours >= WAKEUPS_PER_HOUR_WATCH }
+        .sortedByDescending(AppPowerUsage::alarmWakeups)
+        .take(MAX_APPS_PER_RULE)
+        .map { app ->
+          val perHour = app.alarmWakeups / screenOffHours
+          anomaly(
+            rule = AnomalyRule.WAKEUP_STORM,
+            severity = if (perHour >= WAKEUPS_PER_HOUR_WARNING) AnomalySeverity.WARNING else AnomalySeverity.WATCH,
+            app = app,
+            title = "${app.name} keeps waking your phone",
+            summary = "${app.name} woke your phone ${app.alarmWakeups} times while idle.",
+            hint = "Lower its sync or refresh frequency, or restrict its background battery use in App Info.",
+            evidence =
+              listOf(
+                "alarmWakeups" to app.alarmWakeups,
+                "wakeupsPerScreenOffHour" to perHour,
+                "screenOffMs" to cycle.screenOffMs,
+              ),
+          )
+        }
+    }
+
+    fun pocketHeat(): List<BatteryAnomaly> {
+      val spike =
+        heatSpikes
+          .filter { !it.screenOn && !it.isCharging && !it.isBypass }
+          .filter {
+            (it.peakBatteryTempC ?: 0.0) >= BatteryCycleEngine.IDLE_BATTERY_HEAT_C ||
+              (it.peakCpuTempC ?: 0.0) >= BatteryCycleEngine.IDLE_CPU_HEAT_C
+          }.maxByOrNull { maxOf(it.peakBatteryTempC ?: 0.0, (it.peakCpuTempC ?: 0.0) - 17.0) } ?: return emptyList()
+      val batteryC = spike.peakBatteryTempC
+      val batteryWarm = batteryC != null && batteryC >= BatteryCycleEngine.IDLE_BATTERY_HEAT_C
+      val shown = if (batteryWarm) BatteryFormat.temp(batteryC) else "processor ${BatteryFormat.temp(spike.peakCpuTempC ?: 0.0)}"
+      val culprit = spike.topProcesses.firstOrNull()?.name
+      return listOf(
+        anomaly(
+          rule = AnomalyRule.POCKET_HEAT,
+          severity = if (batteryC != null && batteryC >= POCKET_BATTERY_HIGH_C) AnomalySeverity.HIGH else AnomalySeverity.WARNING,
+          processName = culprit,
+          displayName = culprit ?: "Idle heat",
+          title = "Your phone got warm while idle",
+          summary =
+            "Your phone got warm ($shown) while idle" + if (culprit != null) " — $culprit kept the processor busy." else ".",
+          hint = "If it wasn't in the sun or a warm pocket, close recent apps or restart the phone.",
+          evidence =
+            listOf(
+              "peakBatteryTempC" to batteryC,
+              "peakCpuTempC" to spike.peakCpuTempC,
+              "startedAtMs" to spike.startedAtMs,
+              "endedAtMs" to spike.endedAtMs,
+              "topProcesses" to spike.topProcesses.joinToString { it.name },
+            ),
+        ),
+      )
+    }
+
+    fun hotCharging(): List<BatteryAnomaly> {
+      val session =
+        plugSessions
+          .filter { it.kind != PlugKind.BYPASS && (it.peakBatteryTempC ?: 0.0) >= HOT_CHARGE_WARNING_C }
+          .maxByOrNull { it.peakBatteryTempC ?: 0.0 } ?: return emptyList()
+      val peakC = session.peakBatteryTempC ?: return emptyList()
+      return listOf(
+        anomaly(
+          rule = AnomalyRule.HOT_CHARGING,
+          severity = if (peakC >= HOT_CHARGE_HIGH_C) AnomalySeverity.HIGH else AnomalySeverity.WARNING,
+          displayName = "Charging",
+          title = "Charging ran hot",
+          summary = "Charging ran hot — the battery peaked at ${BatteryFormat.temp(peakC)}.",
+          hint = "Take the case off, avoid heavy use while charging, or use a slower charger. Heat ages the battery.",
+          evidence =
+            listOf(
+              "peakBatteryTempC" to peakC,
+              "peakWatts" to session.peakWatts,
+              "chargerType" to session.chargerType,
+              "startPct" to session.startPct,
+              "endPct" to session.endPct,
+              "startedAtMs" to session.startedAtMs,
+            ),
+        ),
+      )
+    }
+
+    fun sustainedHeat(): List<BatteryAnomaly> {
+      val hot =
+        samples.filter {
+          it.screenOn && !it.usbOnline && it.isThrottling &&
+            ((it.batteryTempC ?: 0.0) >= BatteryCycleEngine.ACTIVE_BATTERY_HEAT_C || (it.cpuTempC ?: 0.0) >= BatteryCycleEngine.ACTIVE_CPU_HEAT_C)
+        }
+      if (hot.size < MIN_THROTTLED_CHECKPOINTS) return emptyList()
+      val cpuPeak = hot.mapNotNull(TelemetrySample::cpuTempC).maxOrNull()
+      val batteryPeak = hot.mapNotNull(TelemetrySample::batteryTempC).maxOrNull()
+      val foreground = hot.mapNotNull(TelemetrySample::foregroundPackage).groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+      val app = foreground?.let { pkg -> apps.firstOrNull { it.packageName == pkg } }
+      val name = app?.name ?: foreground
+      val severe = (cpuPeak ?: 0.0) >= 85.0 || (batteryPeak ?: 0.0) >= 45.0 || hot.size >= 8
+      val cpuWasHot = cpuPeak != null && cpuPeak >= BatteryCycleEngine.ACTIVE_CPU_HEAT_C
+      val shown = if (cpuWasHot) "The processor ran hot (${BatteryFormat.temp(cpuPeak)})" else "The battery ran hot (${BatteryFormat.temp(batteryPeak ?: 0.0)})"
+      return listOf(
+        anomaly(
+          rule = AnomalyRule.SUSTAINED_HEAT_THROTTLE,
+          severity = if (severe) AnomalySeverity.WARNING else AnomalySeverity.WATCH,
+          uid = app?.uid,
+          packageName = foreground,
+          displayName = name ?: "Heavy use",
+          title = "Heat slowed your phone down",
+          summary = "$shown and slowed down" + if (name != null) " during $name." else " while you were using it.",
+          hint = "Lower the graphics settings or brightness, or take a short break to let the phone cool.",
+          evidence =
+            listOf(
+              "throttledCheckpoints" to hot.size,
+              "peakCpuTempC" to cpuPeak,
+              "peakBatteryTempC" to batteryPeak,
+              "foregroundPackage" to foreground,
+            ),
+        ),
+      )
+    }
+
+    fun runawayDrain(): List<BatteryAnomaly> {
+      val worst = standbyWindows().filter { it.ratePctPerHour >= STANDBY_DRAIN_WARNING }.maxByOrNull(StandbyWindow::ratePctPerHour)
+      if (worst != null) {
+        val culprit = userApps.maxByOrNull(AppPowerUsage::bgCpuMs)?.takeIf { it.bgCpuMs >= MINUTE_MS }
+        return listOf(
+          anomaly(
+            rule = AnomalyRule.RUNAWAY_DRAIN_SPIKE,
+            severity = if (worst.ratePctPerHour >= STANDBY_DRAIN_HIGH) AnomalySeverity.HIGH else AnomalySeverity.WARNING,
+            displayName = "Standby drain",
+            title = "Battery dropped fast on standby",
+            summary =
+              "Standby drain jumped to ${BatteryFormat.rate(worst.ratePctPerHour)} for ${BatteryFormat.duration(worst.durationMs)}" +
+                if (culprit != null) " — ${culprit.name} was the busiest app in the background." else ".",
+            hint = "Check the top background apps below. Poor mobile signal can also cause this.",
+            evidence =
+              listOf(
+                "drainPctPerHour" to worst.ratePctPerHour,
+                "dropPct" to worst.dropPct,
+                "durationMs" to worst.durationMs,
+                "startedAtMs" to worst.startedAtMs,
+                "busiestApp" to culprit?.packageName,
+              ),
+          ),
+        )
+      }
+
+      val runaway =
+        samples
+          .filter { !it.screenOn && !it.usbOnline }
+          .mapNotNull { sample -> sample.topProcesses.firstOrNull()?.let { sample to it } }
+          .filter { (_, process) -> process.cpuMs >= MIN_BG_CPU_MS && (process.cpuPct ?: 0.0) >= RUNAWAY_CORE_PCT }
+          .filter { (sample, process) -> wasIdleThroughout(sample, process.measuredOverMs ?: 0L) }
+          .maxByOrNull { (_, process) -> process.cpuMs } ?: return emptyList()
+      val (sample, process) = runaway
+      return listOf(
+        anomaly(
+          rule = AnomalyRule.RUNAWAY_DRAIN_SPIKE,
+          severity = AnomalySeverity.WARNING,
+          uid = process.uid,
+          processName = process.name,
+          displayName = process.name,
+          title = "${process.name} got stuck working",
+          summary = "${process.name} kept a processor core busy for ${BatteryFormat.duration(process.cpuMs)} while the screen was off.",
+          hint = "Force stop the app it belongs to, or restart the phone if it is a system process.",
+          evidence =
+            listOf(
+              "cpuMs" to process.cpuMs,
+              "corePct" to process.cpuPct,
+              "detectedInSampleAtMs" to sample.tsMs,
+            ),
+        ),
+      )
+    }
+
+    fun networkChatter(): List<BatteryAnomaly> =
+      userApps
+        .filter { it.backgroundBytes >= BG_NETWORK_BYTES }
+        .sortedByDescending(AppPowerUsage::backgroundBytes)
+        .take(MAX_APPS_PER_RULE)
+        .map { app ->
+          anomaly(
+            rule = AnomalyRule.BG_NETWORK_CHATTER,
+            severity = AnomalySeverity.WATCH,
+            app = app,
+            title = "${app.name} used a lot of background data",
+            summary = "${app.name} used ${BatteryFormat.bytes(app.backgroundBytes)} in the background.",
+            hint = "Turn off background data for it in App Info, or limit its syncing to Wi-Fi.",
+            evidence =
+              listOf(
+                "backgroundBytes" to app.backgroundBytes,
+                "mobileBytes" to app.mobileBytes,
+                "wifiBytes" to app.wifiBytes,
+              ),
+          )
+        }
+
+    /** Process CPU is measured between per-app snapshots, so part of it may belong to use before the screen went off. */
+    private fun wasIdleThroughout(end: TelemetrySample, windowMs: Long): Boolean {
+      val startMs = end.elapsedRealtimeMs - windowMs - MINUTE_MS
+      return samples
+        .filter { it.bootCount == end.bootCount && it.elapsedRealtimeMs in startMs..end.elapsedRealtimeMs }
+        .none { it.screenOn || it.usbOnline }
+    }
+
+    /** Uninterrupted unplugged, screen-off stretches long enough for whole-percent readings to mean something. */
+    private fun standbyWindows(): List<StandbyWindow> {
+      val windows = mutableListOf<StandbyWindow>()
+      var start: TelemetrySample? = null
+      samples.zipWithNext { current, next ->
+        val inStandby = !current.screenOn && !current.usbOnline && !BatteryCycleEngine.isReboot(current, next)
+        if (inStandby && start == null) start = current
+        val from = start
+        if (from != null && (!inStandby || next.screenOn || next.usbOnline || next === samples.last())) {
+          val end = if (inStandby) next else current
+          val dropPct = (from.capacityPct ?: 0) - (end.capacityPct ?: from.capacityPct ?: 0)
+          val durationMs = end.elapsedRealtimeMs - from.elapsedRealtimeMs
+          if (durationMs >= MIN_STANDBY_WINDOW_MS && dropPct >= MIN_STANDBY_DROP_PCT) {
+            windows += StandbyWindow(from.tsMs, durationMs, dropPct)
+          }
+          start = null
+        }
+      }
+      return windows
+    }
+
+    private fun anomaly(
+      rule: AnomalyRule,
+      severity: AnomalySeverity,
+      app: AppPowerUsage,
+      title: String,
+      summary: String,
+      hint: String,
+      evidence: List<Pair<String, Any?>>,
+    ) = anomaly(
+      rule = rule,
+      severity = severity,
+      uid = app.uid,
+      packageName = app.packageName,
+      displayName = app.name,
+      title = title,
+      summary = summary,
+      hint = hint,
+      evidence = evidence,
+    )
+
+    private fun anomaly(
+      rule: AnomalyRule,
+      severity: AnomalySeverity,
+      uid: Int? = null,
+      packageName: String? = null,
+      processName: String? = null,
+      displayName: String? = null,
+      title: String,
+      summary: String,
+      hint: String,
+      evidence: List<Pair<String, Any?>>,
+    ) = BatteryAnomaly(
+      cycleId = cycle.id,
+      detectedAtMs = nowMs,
+      ruleId = rule,
+      severity = severity,
+      uid = uid,
+      packageName = packageName,
+      processName = processName,
+      displayName = displayName,
+      title = title,
+      plainSummary = summary,
+      actionHint = hint,
+      evidence = JsonObject(evidence.mapNotNull { (key, value) -> toJson(value)?.let { key to it } }.toMap()),
+    )
+
+    private fun toJson(value: Any?): JsonElement? =
+      when (value) {
+        null -> null
+        is Double -> JsonPrimitive(Math.round(value * 100.0) / 100.0)
+        is Number -> JsonPrimitive(value)
+        is Boolean -> JsonPrimitive(value)
+        else -> value.toString().takeIf(String::isNotEmpty)?.let(::JsonPrimitive)
+      }
+  }
+
+  private data class StandbyWindow(val startedAtMs: Long, val durationMs: Long, val dropPct: Int) {
+    val ratePctPerHour: Double
+      get() = dropPct * HOUR_MS.toDouble() / durationMs
+  }
+}
