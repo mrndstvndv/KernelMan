@@ -41,6 +41,8 @@ data class StatsSnapshot(
   val kernelWakelocks: Map<String, CountedDuration> = emptyMap(),
   val wakeupReasons: Map<String, CountedDuration> = emptyMap(),
   val wakeupSources: Map<String, CountedDuration> = emptyMap(),
+  /** Milliseconds each CPU policy spent at each clock (kHz) since boot, from cpufreq's `time_in_state`. */
+  val cpuTimeInState: Map<String, Map<Long, Long>> = emptyMap(),
   /** Only filled in accumulated totals: `/proc` CPU ticks per process, measured between process snapshots. */
   val procTicks: Map<String, Long> = emptyMap(),
 ) {
@@ -48,7 +50,7 @@ data class StatsSnapshot(
     get() = batteryRealtimeMs > 0L || uids.isNotEmpty()
 
   fun withoutBatteryStats(): StatsSnapshot =
-    StatsSnapshot(bootCount = bootCount, wakeupSources = wakeupSources)
+    StatsSnapshot(bootCount = bootCount, wakeupSources = wakeupSources, cpuTimeInState = cpuTimeInState)
 }
 
 /**
@@ -168,6 +170,10 @@ object BatteryStatsParser {
   fun isReboot(previous: StatsSnapshot, current: StatsSnapshot): Boolean =
     previous.bootCount != null && current.bootCount != null && previous.bootCount != current.bootCount
 
+  /** True when cpufreq restarted its own counters (its `reset` node, or a reloaded driver) without a reboot. */
+  fun isCpuTimeReset(previous: StatsSnapshot, current: StatsSnapshot): Boolean =
+    current.cpuTimeInState.any { (policy, times) -> times.values.sum() < previous.cpuTimeInState[policy]?.values?.sum() ?: 0L }
+
   /** Counter growth from [baseline] to [current]. Never negative, whatever the counters did in between. */
   fun delta(baseline: StatsSnapshot, current: StatsSnapshot): StatsSnapshot {
     val baselineProcesses = baseline.processes.associate { (it.uid to it.name) to it.cpuMs }
@@ -188,6 +194,12 @@ object BatteryStatsParser {
       kernelWakelocks = deltaCounted(baseline.kernelWakelocks, current.kernelWakelocks),
       wakeupReasons = deltaCounted(baseline.wakeupReasons, current.wakeupReasons),
       wakeupSources = deltaCounted(baseline.wakeupSources, current.wakeupSources),
+      // Unused clocks are kept at zero: the full list is what tells a cluster's slowest and fastest clocks.
+      cpuTimeInState =
+        current.cpuTimeInState.mapValues { (policy, times) ->
+          val before = baseline.cpuTimeInState[policy].orEmpty()
+          times.mapValues { (freqKhz, ms) -> grow(before[freqKhz] ?: 0L, ms) }
+        },
     )
   }
 
@@ -205,6 +217,7 @@ object BatteryStatsParser {
       kernelWakelocks = mergeMaps(a.kernelWakelocks, b.kernelWakelocks, ::plusCounted),
       wakeupReasons = mergeMaps(a.wakeupReasons, b.wakeupReasons, ::plusCounted),
       wakeupSources = mergeMaps(a.wakeupSources, b.wakeupSources, ::plusCounted),
+      cpuTimeInState = mergeMaps(a.cpuTimeInState, b.cpuTimeInState) { first, second -> mergeMaps(first, second, Long::plus) },
       procTicks = mergeMaps(a.procTicks, b.procTicks, Long::plus),
     )
 
@@ -386,30 +399,43 @@ data class StatsAnchor(
 ) {
   fun advance(current: StatsSnapshot): StatsAnchor {
     val rebooted = BatteryStatsParser.isReboot(latest, current)
+    val cpuTimes = if (rebooted) current.cpuTimeInState else current.cpuTimeInState.ifEmpty { latest.cpuTimeInState }
     // If the dump failed this time, keep the previous counters rather than treating them as reset.
     val next =
       if (current.hasBatteryStats || !latest.hasBatteryStats) {
-        current
+        current.copy(cpuTimeInState = cpuTimes)
       } else {
         latest.copy(
           bootCount = current.bootCount ?: latest.bootCount,
           wakeupSources = if (rebooted) current.wakeupSources else current.wakeupSources.ifEmpty { latest.wakeupSources },
+          cpuTimeInState = cpuTimes,
         )
       }
+    if (!rebooted && latest.cpuTimeInState.isEmpty() && next.cpuTimeInState.isNotEmpty()) {
+      // First reading of these counters in a cycle that began without them (recorded by an older version, say):
+      // they count from boot, so without a starting point hours before the cycle would be attributed to it.
+      val seeded = next.cpuTimeInState
+      return copy(baseline = baseline.copy(cpuTimeInState = seeded), latest = latest.copy(cpuTimeInState = seeded)).advance(current)
+    }
     val statsReset = BatteryStatsParser.isBatteryStatsReset(latest, next)
-    if (!statsReset && !rebooted) return copy(latest = next)
+    val cpuTimeReset = rebooted || BatteryStatsParser.isCpuTimeReset(latest, next)
+    if (!statsReset && !cpuTimeReset) return copy(latest = next)
 
-    // /sys/class/wakeup counts from boot while batterystats survives reboots, so each part folds on its own.
+    // /sys/class/wakeup and cpufreq count from boot while batterystats survives reboots, so each part folds on its own.
     val lastDelta = BatteryStatsParser.delta(baseline, latest)
     var newAccumulated = accumulated
     var newBaseline = baseline
     if (statsReset) {
-      newAccumulated = BatteryStatsParser.plus(newAccumulated, lastDelta.copy(wakeupSources = emptyMap()))
+      newAccumulated = BatteryStatsParser.plus(newAccumulated, lastDelta.copy(wakeupSources = emptyMap(), cpuTimeInState = emptyMap()))
       newBaseline = newBaseline.withoutBatteryStats()
     }
     if (rebooted) {
       newAccumulated = BatteryStatsParser.plus(newAccumulated, StatsSnapshot(wakeupSources = lastDelta.wakeupSources))
       newBaseline = newBaseline.copy(bootCount = next.bootCount, wakeupSources = emptyMap())
+    }
+    if (cpuTimeReset) {
+      newAccumulated = BatteryStatsParser.plus(newAccumulated, StatsSnapshot(cpuTimeInState = lastDelta.cpuTimeInState))
+      newBaseline = newBaseline.copy(cpuTimeInState = emptyMap())
     }
     return StatsAnchor(baseline = newBaseline, accumulated = newAccumulated, latest = next)
   }

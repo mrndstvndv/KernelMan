@@ -9,6 +9,8 @@ import android.util.Log
 import java.io.File
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
@@ -37,7 +39,10 @@ class BatteryDatabase(context: Context, name: String? = DATABASE_NAME) :
     schema.forEach(db::execSQL)
   }
 
-  override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+  /** Only ever adds columns: the recorded history can't be recreated. Runs inside SQLiteOpenHelper's transaction. */
+  override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+    if (oldVersion < 2) upgradeToVersion2.forEach(db::execSQL)
+  }
 
   // region Writing
 
@@ -69,6 +74,12 @@ class BatteryDatabase(context: Context, name: String? = DATABASE_NAME) :
         put("accumulated_stats_json", anchor?.let { json.encodeToString(StatsSnapshot.serializer(), it.accumulated) })
         put("latest_stats_json", anchor?.let { json.encodeToString(StatsSnapshot.serializer(), it.latest) })
       }
+    writableDatabase.update("cycles", values, "id = ?", arrayOf(cycleId.toString()))
+  }
+
+  /** Kept out of [saveCycle], because the engine's copy of a cycle knows nothing about clocks and would erase them. */
+  fun saveCpuResidency(cycleId: Long, residency: List<ClusterFreqResidency>) {
+    val values = ContentValues().apply { put("cpu_freq_residency_json", encodeList(ClusterFreqResidency.serializer(), residency)) }
     writableDatabase.update("cycles", values, "id = ?", arrayOf(cycleId.toString()))
   }
 
@@ -165,6 +176,8 @@ class BatteryDatabase(context: Context, name: String? = DATABASE_NAME) :
 
   fun plugSessionsBetween(fromMs: Long, toMs: Long): List<PlugSession> =
     plugSessionsWhere("started_at_ms <= $toMs AND (ended_at_ms IS NULL OR ended_at_ms >= $fromMs)")
+
+  fun allPlugSessions(): List<PlugSession> = plugSessionsWhere("1")
 
   fun recentPlugSessions(limit: Int): List<PlugSession> =
     query("SELECT * FROM plug_sessions ORDER BY id DESC LIMIT $limit") { it.toPlugSession() }
@@ -330,6 +343,11 @@ class BatteryDatabase(context: Context, name: String? = DATABASE_NAME) :
   private fun <T> decodeList(serializer: KSerializer<T>, raw: String?): List<T> =
     if (raw.isNullOrEmpty()) emptyList() else runCatching { json.decodeFromString(ListSerializer(serializer), raw) }.getOrDefault(emptyList())
 
+  private fun encodeFreqs(freqs: Map<String, Long>): String? = if (freqs.isEmpty()) null else json.encodeToString(freqsSerializer, freqs)
+
+  private fun decodeFreqs(raw: String?): Map<String, Long> =
+    if (raw.isNullOrEmpty()) emptyMap() else runCatching { json.decodeFromString(freqsSerializer, raw) }.getOrDefault(emptyMap())
+
   // region Row mapping
 
   private fun BatteryCycle.toValues() =
@@ -404,6 +422,7 @@ class BatteryDatabase(context: Context, name: String? = DATABASE_NAME) :
       batteryWarm38Ms = long("battery_warm_38_ms"),
       batteryWarm42Ms = long("battery_warm_42_ms"),
       throttleEventCount = int("throttle_event_count"),
+      cpuFreqResidency = decodeList(ClusterFreqResidency.serializer(), stringOrNull("cpu_freq_residency_json")),
     )
 
   private fun PlugSession.toValues() =
@@ -472,6 +491,11 @@ class BatteryDatabase(context: Context, name: String? = DATABASE_NAME) :
       put("boot_count", bootCount)
       put("foreground_package", foregroundPackage)
       put("top_processes_json", encodeList(TopProcess.serializer(), topProcesses))
+      put("screen_brightness", screenBrightness)
+      put("refresh_rate_hz", refreshRateHz)
+      put("cpu_min_freqs_json", encodeFreqs(cpuMinFreqsKhz))
+      put("cpu_max_freqs_json", encodeFreqs(cpuMaxFreqsKhz))
+      put("powerhal_min_boost", powerHalMinBoost)
     }
 
   private fun Cursor.toSample() =
@@ -499,6 +523,11 @@ class BatteryDatabase(context: Context, name: String? = DATABASE_NAME) :
       bootCount = intOrNull("boot_count"),
       foregroundPackage = stringOrNull("foreground_package"),
       topProcesses = decodeList(TopProcess.serializer(), stringOrNull("top_processes_json")),
+      screenBrightness = intOrNull("screen_brightness"),
+      refreshRateHz = doubleOrNull("refresh_rate_hz"),
+      cpuMinFreqsKhz = decodeFreqs(stringOrNull("cpu_min_freqs_json")),
+      cpuMaxFreqsKhz = decodeFreqs(stringOrNull("cpu_max_freqs_json")),
+      powerHalMinBoost = stringOrNull("powerhal_min_boost"),
     )
 
   private fun HeatSpike.toValues() =
@@ -626,8 +655,9 @@ class BatteryDatabase(context: Context, name: String? = DATABASE_NAME) :
   companion object {
     const val DATABASE_NAME = "kernelman_battery.db"
     private const val tag = "BatteryDatabase"
-    private const val VERSION = 1
+    private const val VERSION = 2
     private const val MAX_PLUG_CHAIN = 500
+    private val freqsSerializer = MapSerializer(String.serializer(), Long.serializer())
 
     /** Everything except the large counter blobs, which are only needed by the recorder. */
     private const val CYCLE_COLUMNS =
@@ -635,14 +665,25 @@ class BatteryDatabase(context: Context, name: String? = DATABASE_NAME) :
         "charge_full_design_uah, hardware_cycle_count, active_profile_id, active_profile_name, screen_on_ms, screen_off_ms, " +
         "deep_sleep_ms, awake_screen_off_ms, bypass_ms, charging_ms, top_up_count, discharge_pct_total, screen_on_drop_pct, " +
         "screen_off_drop_pct, avg_active_mw, avg_standby_mw, battery_temp_avg_c, battery_temp_peak_c, cpu_temp_avg_c, " +
-        "cpu_temp_peak_c, skin_temp_peak_c, battery_warm_38_ms, battery_warm_42_ms, throttle_event_count"
+        "cpu_temp_peak_c, skin_temp_peak_c, battery_warm_38_ms, battery_warm_42_ms, throttle_event_count, cpu_freq_residency_json"
 
     @Volatile private var instance: BatteryDatabase? = null
 
     fun get(context: Context): BatteryDatabase =
       instance ?: synchronized(this) { instance ?: BatteryDatabase(context.applicationContext).also { instance = it } }
 
-    private val schema =
+    /** Must stay in step with the matching columns in [schema], which only runs for new installs. */
+    internal val upgradeToVersion2 =
+      listOf(
+        "ALTER TABLE cycles ADD COLUMN cpu_freq_residency_json TEXT",
+        "ALTER TABLE telemetry_samples ADD COLUMN screen_brightness INTEGER",
+        "ALTER TABLE telemetry_samples ADD COLUMN refresh_rate_hz REAL",
+        "ALTER TABLE telemetry_samples ADD COLUMN cpu_min_freqs_json TEXT",
+        "ALTER TABLE telemetry_samples ADD COLUMN cpu_max_freqs_json TEXT",
+        "ALTER TABLE telemetry_samples ADD COLUMN powerhal_min_boost TEXT",
+      )
+
+    internal val schema =
       listOf(
         """
         CREATE TABLE cycles (
@@ -657,7 +698,8 @@ class BatteryDatabase(context: Context, name: String? = DATABASE_NAME) :
           avg_active_mw REAL, avg_standby_mw REAL,
           battery_temp_avg_c REAL, battery_temp_peak_c REAL, cpu_temp_avg_c REAL, cpu_temp_peak_c REAL, skin_temp_peak_c REAL,
           battery_warm_38_ms INTEGER, battery_warm_42_ms INTEGER, throttle_event_count INTEGER,
-          baseline_stats_json TEXT, accumulated_stats_json TEXT, latest_stats_json TEXT
+          baseline_stats_json TEXT, accumulated_stats_json TEXT, latest_stats_json TEXT,
+          cpu_freq_residency_json TEXT
         )
         """,
         "CREATE INDEX idx_cycles_started_at ON cycles(started_at_ms DESC)",
@@ -684,7 +726,8 @@ class BatteryDatabase(context: Context, name: String? = DATABASE_NAME) :
           is_throttling INTEGER NOT NULL DEFAULT 0,
           screen_on INTEGER NOT NULL, usb_online INTEGER NOT NULL, is_charging INTEGER NOT NULL, is_bypass INTEGER NOT NULL,
           elapsed_realtime_ms INTEGER, uptime_ms INTEGER, boot_count INTEGER,
-          foreground_package TEXT, top_processes_json TEXT
+          foreground_package TEXT, top_processes_json TEXT,
+          screen_brightness INTEGER, refresh_rate_hz REAL, cpu_min_freqs_json TEXT, cpu_max_freqs_json TEXT, powerhal_min_boost TEXT
         )
         """,
         "CREATE INDEX idx_samples_cycle_ts ON telemetry_samples(cycle_id, ts_ms)",

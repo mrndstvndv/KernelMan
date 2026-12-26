@@ -29,6 +29,8 @@ object BatteryFormat {
 
   fun share(pct: Double): String = if (pct in 0.0..0.95) "<1%" else "${decimal(pct, 0)}%"
 
+  fun frequency(khz: Long): String = if (khz >= 1_000_000L) "${decimal(khz / 1e6, 2)} GHz" else "${decimal(khz / 1e3, 0)} MHz"
+
   fun bytes(bytes: Long): String =
     when {
       bytes >= 1_000_000_000L -> "${decimal(bytes / 1e9)} GB"

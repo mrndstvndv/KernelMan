@@ -14,6 +14,8 @@ data class CpuPolicy(
   val governor: String,
   val availableFreqsKhz: List<Long>,
   val availableGovernors: List<String>,
+  /** CPUs that share this policy's clock; empty when the kernel does not say. */
+  val relatedCpus: List<Int> = emptyList(),
 )
 
 sealed interface CpuError {
@@ -87,6 +89,7 @@ object CpuPolicyApi {
           governor = readRequiredText(nodePath(policyName, "scaling_governor")),
           availableFreqsKhz = readAvailableFrequencies(policyName),
           availableGovernors = readAvailableGovernors(policyName),
+          relatedCpus = readRelatedCpus(policyName),
         )
       Log.d(tag, "readPolicy() loaded=$policy")
       policy
@@ -206,6 +209,9 @@ object CpuPolicyApi {
     val raw = readOptionalText(path) ?: return emptyList()
     return raw.split(Regex("\\s+")).filter(String::isNotBlank).distinct().sorted()
   }
+
+  private suspend fun readRelatedCpus(policyName: String): List<Int> =
+    readOptionalText(nodePath(policyName, "related_cpus")).orEmpty().split(Regex("\\s+")).mapNotNull(String::toIntOrNull).sorted()
 
   private suspend fun readRequiredText(path: String): String {
     val result = RootShell.run("if [ -f \"$path\" ]; then cat \"$path\"; else exit 17; fi")

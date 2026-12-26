@@ -101,7 +101,7 @@ internal fun ProfilesListScreen(
   onConfirmApplyProfile: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val hasDrafts = state.cpuDrafts.isNotEmpty() || state.gpuDrafts.isNotEmpty()
+  val hasDrafts = state.hasDrafts
   val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
   Scaffold(

@@ -4,6 +4,7 @@ import com.example.kernelman.cpu.CpuError
 import com.example.kernelman.cpu.CpuException
 import com.example.kernelman.gpu.GpuError
 import com.example.kernelman.gpu.GpuException
+import com.example.kernelman.powerhint.TouchBoostException
 import com.example.kernelman.swap.SwapError
 import com.example.kernelman.swap.SwapException
 
@@ -12,6 +13,7 @@ fun Throwable.toKernelProfileErrorMessage(): String =
     is CpuException -> error.summary
     is GpuException -> error.summary
     is SwapException -> error.summary
+    is TouchBoostException -> error.summary
     is IllegalArgumentException -> message ?: "Invalid input"
     else -> message ?: "Unknown error"
   }

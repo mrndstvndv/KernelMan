@@ -90,7 +90,9 @@ import com.example.kernelman.battery.CycleStatus
 import com.example.kernelman.battery.ExportFormat
 import com.example.kernelman.battery.ExportScope
 import com.example.kernelman.battery.HeatSpike
+import com.example.kernelman.ui.component.BatteryHealthStripCard
 import com.example.kernelman.ui.component.BatteryHeroCard
+import com.example.kernelman.ui.component.BatteryInsightsContent
 import com.example.kernelman.ui.component.BatteryMetricGrid
 import com.example.kernelman.ui.component.CycleSelectorStrip
 import com.example.kernelman.ui.component.DetailLine
@@ -107,6 +109,7 @@ import com.example.kernelman.ui.component.StatusTones
 import com.example.kernelman.ui.component.TopConsumersCard
 import com.example.kernelman.ui.component.UsageIcon
 import com.example.kernelman.ui.component.anomalyIcon
+import com.example.kernelman.ui.component.cycleLabel
 import com.example.kernelman.ui.component.severityLabel
 import com.example.kernelman.ui.component.tone
 import com.example.kernelman.ui.theme.tabular
@@ -123,6 +126,8 @@ private sealed interface BatterySheet {
   data class Inspector(val target: InspectorTarget) : BatterySheet
 
   data object Heat : BatterySheet
+
+  data object Insights : BatterySheet
 
   data object Export : BatterySheet
 
@@ -282,6 +287,7 @@ internal fun BatteryScreen(
           }
           item(key = "hero") { BatteryHeroCard(detail = detail, live = state.live) }
           item(key = "metrics") { BatteryMetricGrid(cycle = detail.cycle, onOpenHeat = { sheet = BatterySheet.Heat }) }
+          item(key = "health") { BatteryHealthStripCard(health = state.insights.health, onOpen = { sheet = BatterySheet.Insights }) }
           if (detail.anomalies.isNotEmpty()) {
             item(key = "attention") {
               NeedsAttentionCard(
@@ -311,6 +317,7 @@ internal fun BatteryScreen(
     null -> Unit
     is BatterySheet.Inspector -> InspectorSheet(open.target, state, close)
     BatterySheet.Heat -> state.detail?.let { HeatSheet(it, close) }
+    BatterySheet.Insights -> BatteryInsightsSheet(state, close)
     BatterySheet.Export -> ExportSheet(state, actions, close)
     BatterySheet.MonitorSettings -> MonitorSettingsSheet(state, isRunning, actions, close)
   }
@@ -522,6 +529,19 @@ private fun HeatSheet(detail: CycleDetail, onDismiss: () -> Unit) {
       Text(text = "Heat spikes", style = MaterialTheme.typography.titleMedium)
       detail.heatSpikes.asReversed().take(MAX_SPIKES).forEach { HeatSpikeRow(it, detail) }
     }
+  }
+}
+
+@Composable
+private fun BatteryInsightsSheet(state: BatteryUiState, onDismiss: () -> Unit) {
+  val shown = state.detail?.cycle
+  BatteryBottomSheet(onDismiss) {
+    SheetTitle(title = "Battery health & insights")
+    BatteryInsightsContent(
+      insights = state.insights,
+      residency = shown?.cpuFreqResidency.orEmpty(),
+      cycleName = shown?.let { if (it.status == CycleStatus.ACTIVE) "this cycle" else cycleLabel(it) }.orEmpty(),
+    )
   }
 }
 

@@ -4,7 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
-const val BATTERY_EXPORT_SCHEMA_VERSION = 1
+const val BATTERY_EXPORT_SCHEMA_VERSION = 2
 const val DEFAULT_MEANINGFUL_CHARGE_DELTA_PCT = 15
 const val DEFAULT_MEANINGFUL_CHARGE_LEVEL_PCT = 80
 const val BYPASS_FCC_THRESHOLD_UA = 500_000L
@@ -30,6 +30,7 @@ enum class AnomalyRule {
   SUSTAINED_HEAT_THROTTLE,
   RUNAWAY_DRAIN_SPIKE,
   BG_NETWORK_CHATTER,
+  BOOST_FLOOR_PINNED,
 }
 
 enum class SampleTrigger {
@@ -88,6 +89,32 @@ data class TelemetrySample(
   val bootCount: Int? = null,
   @SerialName("fgPackage") val foregroundPackage: String? = null,
   val topProcesses: List<TopProcess> = emptyList(),
+  /** Android's brightness setting (normally 0–255); only recorded with the screen on, like the refresh rate. */
+  val screenBrightness: Int? = null,
+  val refreshRateHz: Double? = null,
+  /** `scaling_min_freq` / `scaling_max_freq` per CPU policy at this moment. */
+  val cpuMinFreqsKhz: Map<String, Long> = emptyMap(),
+  val cpuMaxFreqsKhz: Map<String, Long> = emptyMap(),
+  /** Raw `msm_performance` floor (`cpu:kHz …`) while PowerHAL is requesting one, otherwise null. */
+  val powerHalMinBoost: String? = null,
+)
+
+@Serializable
+data class FreqShare(val freqKhz: Long, val pct: Double)
+
+/** How one CPU cluster spent a cycle. Includes idle time, during which the kernel keeps counting the last clock. */
+@Serializable
+data class ClusterFreqResidency(
+  val policyName: String,
+  val totalMs: Long,
+  /** Slowest clock the kernel offers for this cluster. */
+  val lowestFreqKhz: Long,
+  val avgFreqMhz: Double,
+  /** Share of time spent in the fastest quarter of the cluster's clocks. */
+  val highBandPct: Double,
+  /** Share of screen-on readings whose minimum clock was at least twice [lowestFreqKhz]; null without readings. */
+  val minPinnedPct: Double? = null,
+  val topFrequencies: List<FreqShare> = emptyList(),
 )
 
 data class BatteryCycle(
@@ -124,6 +151,7 @@ data class BatteryCycle(
   val batteryWarm38Ms: Long = 0L,
   val batteryWarm42Ms: Long = 0L,
   val throttleEventCount: Int = 0,
+  val cpuFreqResidency: List<ClusterFreqResidency> = emptyList(),
 ) {
   /** Observed time spent running from the battery. Charging, Bypass and powered-off time are excluded. */
   val onBatteryMs: Long
@@ -412,6 +440,7 @@ data class CycleExport(
   val batteryWarm38Ms: Long,
   val batteryWarm42Ms: Long,
   val throttleEventCount: Int,
+  val cpuFreqResidency: List<ClusterFreqResidency> = emptyList(),
 )
 
 @Serializable
@@ -427,6 +456,13 @@ data class BatteryExportBundle(
   val kernelWakelocks: List<KernelWakelockDelta> = emptyList(),
   val heatSpikes: List<HeatSpike> = emptyList(),
   val anomalies: List<BatteryAnomaly> = emptyList(),
+  /** Based on the whole recorded history, because one cycle says little about ageing. */
+  val healthSummary: BatteryHealthSummary? = null,
+  /** Based on the whole recorded history. */
+  val cycleTrends: CycleTrends? = null,
+  /** Covers only the exported cycles, like [repeatOffenders]. */
+  val profileComparisons: List<ProfileComparisonRow> = emptyList(),
+  val repeatOffenders: List<RepeatOffender> = emptyList(),
 )
 
 /** Everything recorded for one cycle, as shown on the Battery screen. */

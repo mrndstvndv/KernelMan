@@ -12,6 +12,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.kernelman.battery.BatteryCycle
 import com.example.kernelman.battery.BatteryDatabase
+import com.example.kernelman.battery.BatteryInsights
+import com.example.kernelman.battery.BatteryInsightsCalculator
 import com.example.kernelman.battery.BatteryMonitorPreferences
 import com.example.kernelman.battery.BatteryMonitorService
 import com.example.kernelman.battery.BatteryRecorder
@@ -47,6 +49,8 @@ data class BatteryUiState(
   val detail: CycleDetail? = null,
   /** Raw plug sessions, including the latest ones when the shown cycle has none of its own yet. */
   val plugSessions: List<PlugSession> = emptyList(),
+  /** Computed from every recorded cycle, whichever one is shown. */
+  val insights: BatteryInsights = BatteryInsights(),
   val live: LiveSummary? = null,
   val databaseStats: DatabaseStats = DatabaseStats(),
   val icons: Map<String, ImageBitmap> = emptyMap(),
@@ -235,6 +239,13 @@ class BatteryViewModel(application: Application) : AndroidViewModel(application)
             cycles = cycles,
             detail = detail,
             plugSessions = detail?.plugSessions.orEmpty().ifEmpty { if (selectedId == null) database.recentPlugSessions(RECENT_PLUG_SESSIONS).asReversed() else emptyList() },
+            insights =
+              BatteryInsightsCalculator.compute(
+                cycles = cycles,
+                plugSessions = database.allPlugSessions(),
+                anomalies = database.anomalies(cycles.map(BatteryCycle::id)),
+                nowMs = System.currentTimeMillis(),
+              ),
             stats = database.stats(),
           )
         }
@@ -246,6 +257,7 @@ class BatteryViewModel(application: Application) : AndroidViewModel(application)
           cycles = loaded.cycles,
           detail = loaded.detail,
           plugSessions = loaded.plugSessions,
+          insights = loaded.insights,
           databaseStats = loaded.stats,
         )
       }
@@ -294,6 +306,7 @@ class BatteryViewModel(application: Application) : AndroidViewModel(application)
     val cycles: List<BatteryCycle>,
     val detail: CycleDetail?,
     val plugSessions: List<PlugSession>,
+    val insights: BatteryInsights,
     val stats: DatabaseStats,
   )
 

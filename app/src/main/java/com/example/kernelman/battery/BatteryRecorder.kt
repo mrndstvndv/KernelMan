@@ -171,10 +171,11 @@ class BatteryRecorder private constructor(private val context: Context) {
         peakTempsByPackage = database.peakTempsByPackage(cycle.id),
       )
     database.replaceUsage(cycle.id, usage, AppUsageCalculator.kernelRows(cycle.id, total))
+    database.saveCpuResidency(cycle.id, CpuResidencyCalculator.build(total.cpuTimeInState, database.samples(listOf(cycle.id))))
   }
 
   private fun evaluateAnomalies(cycle: BatteryCycle, nowMs: Long): List<BatteryAnomaly> =
-    database.replaceAnomalies(cycle.id, BatteryAnomalyDetector.detect(database.detail(cycle), nowMs))
+    database.replaceAnomalies(cycle.id, BatteryAnomalyDetector.detect(database.detail(database.cycle(cycle.id) ?: cycle), nowMs))
 
   private fun resolveLabel(packageName: String): String =
     labels.getOrPut(packageName) { loadAppLabel(context.packageManager, packageName) }

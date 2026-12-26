@@ -34,6 +34,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.kernelman.cpu.CpuPolicy
 import com.example.kernelman.gpu.GpuPolicy
+import com.example.kernelman.powerhint.ParsedPowerHintInfo
+import com.example.kernelman.powerhint.TouchBoostConfig
+import com.example.kernelman.powerhint.TouchBoostPreset
+import com.example.kernelman.powerhint.TouchBoostSupportState
 import com.example.kernelman.profile.CpuProfile
 import com.example.kernelman.profile.CpuProfilePolicy
 import com.example.kernelman.profile.GpuProfilePolicy
@@ -45,6 +49,7 @@ import com.example.kernelman.ui.component.KernelTokens
 import com.example.kernelman.ui.component.ProfileDialogHost
 import com.example.kernelman.ui.component.SectionLabel
 import com.example.kernelman.ui.component.SupportStatusCard
+import com.example.kernelman.ui.component.TouchBoostCard
 import com.example.kernelman.ui.theme.MyApplicationTheme
 
 @Composable
@@ -90,6 +95,10 @@ fun CpuScreen(
     onGpuMaxSelected = viewModel::updateGpuMax,
     onGpuGovernorSelected = viewModel::updateGpuGovernor,
     onGpuDefaultPowerLevelSelected = viewModel::updateGpuDefaultPowerLevel,
+    onTouchBoostPresetSelected = viewModel::selectTouchBoostPreset,
+    onTouchBoostFloorSelected = viewModel::updateTouchBoostFloor,
+    onTouchBoostSchedBoostChanged = viewModel::updateTouchBoostSchedBoost,
+    onApplyTouchBoost = viewModel::applyTouchBoost,
     onSaveProfile = {
       if (profileId != null) {
         viewModel.showUpdateProfileDialog(profileId)
@@ -119,6 +128,10 @@ internal fun CpuScreen(
   onGpuMaxSelected: (String, Long) -> Unit,
   onGpuGovernorSelected: (String, String) -> Unit,
   onGpuDefaultPowerLevelSelected: (String, Int) -> Unit,
+  onTouchBoostPresetSelected: (TouchBoostPreset) -> Unit,
+  onTouchBoostFloorSelected: (String, Long) -> Unit,
+  onTouchBoostSchedBoostChanged: (Boolean) -> Unit,
+  onApplyTouchBoost: () -> Unit,
   onSaveProfile: () -> Unit,
   onDismissProfileDialog: () -> Unit,
   onProfileNameChanged: (String) -> Unit,
@@ -126,7 +139,7 @@ internal fun CpuScreen(
   onConfirmUpdateProfile: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val hasDrafts = state.cpuDrafts.isNotEmpty() || state.gpuDrafts.isNotEmpty()
+  val hasDrafts = state.hasDrafts
   val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
   Scaffold(
@@ -151,7 +164,7 @@ internal fun CpuScreen(
         actions = {
           Button(
             onClick = onSaveProfile,
-            enabled = state.profileActionInFlight == null,
+            enabled = state.profileActionInFlight == null && !state.isApplyingTouchBoost,
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
             modifier = Modifier.padding(end = 12.dp),
           ) {
@@ -254,6 +267,22 @@ internal fun CpuScreen(
             )
           }
         }
+
+        val touchBoost = state.touchBoostSupport
+        if (touchBoost is TouchBoostSupportState.Supported) {
+          item(key = "touch_boost_section") { SectionLabel(title = "Touch Response", modifier = Modifier.padding(top = 4.dp)) }
+          item(key = "touch_boost") {
+            TouchBoostCard(
+              support = touchBoost,
+              config = state.touchBoostDraft ?: touchBoost.activeConfig,
+              isApplying = state.isApplyingTouchBoost,
+              onPresetSelected = onTouchBoostPresetSelected,
+              onFloorSelected = onTouchBoostFloorSelected,
+              onSchedBoostChanged = onTouchBoostSchedBoostChanged,
+              onApply = onApplyTouchBoost,
+            )
+          }
+        }
       }
     }
   }
@@ -286,6 +315,15 @@ private val previewCpuPolicies =
       availableFreqsKhz = listOf(300_000, 652_800, 940_800, 1_267_200, 1_555_200, 1_800_000),
       availableGovernors = listOf("performance", "powersave", "schedutil"),
     ),
+  )
+
+private val previewTouchBoost =
+  TouchBoostSupportState.Supported(
+    stockSummary = "Stock pins CPU 1.56 GHz on every touch",
+    activeConfig = TouchBoostConfig(TouchBoostPreset.STOCK, mapOf("policy0" to 1_555_200L), schedBoostEnabled = true),
+    isOverridden = false,
+    stock = ParsedPowerHintInfo(cpuMinFreqNode = "CpuMinFreq", clusterFloorsKhz = mapOf("policy0" to 1_555_200L), schedBoostValue = "1"),
+    policies = previewCpuPolicies,
   )
 
 private val previewGpuPolicies =
@@ -351,6 +389,8 @@ private fun CpuScreenPreview() {
                   defaultPowerLevel = 1,
                 ),
             ),
+          touchBoostSupport = previewTouchBoost,
+          touchBoostDraft = TouchBoostConfig(TouchBoostPreset.CUSTOM, mapOf("policy0" to 652_800L)),
           profiles = previewProfiles,
           lastAppliedProfileId = "gaming",
         ),
@@ -363,6 +403,10 @@ private fun CpuScreenPreview() {
       onGpuMaxSelected = { _, _ -> },
       onGpuGovernorSelected = { _, _ -> },
       onGpuDefaultPowerLevelSelected = { _, _ -> },
+      onTouchBoostPresetSelected = {},
+      onTouchBoostFloorSelected = { _, _ -> },
+      onTouchBoostSchedBoostChanged = {},
+      onApplyTouchBoost = {},
       onSaveProfile = {},
       onDismissProfileDialog = {},
       onProfileNameChanged = {},

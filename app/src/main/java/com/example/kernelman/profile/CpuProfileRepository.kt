@@ -76,6 +76,7 @@ class CpuProfileRepository(private val context: Context) {
           updatedAtEpochMs = now,
           policies = snapshot.cpuPolicies,
           gpuPolicies = snapshot.gpuPolicies,
+          touchBoost = snapshot.touchBoost,
         )
 
       writeStore(preferences, store.copy(profiles = store.profiles + profile))
@@ -101,6 +102,8 @@ class CpuProfileRepository(private val context: Context) {
           updatedAtEpochMs = System.currentTimeMillis(),
           policies = snapshot.cpuPolicies,
           gpuPolicies = snapshot.gpuPolicies,
+          // Without a value the phone couldn't show the control, which is no reason to forget what was saved.
+          touchBoost = snapshot.touchBoost ?: currentProfile.touchBoost,
         )
 
       writeStore(preferences, store.copy(profiles = store.profiles.toMutableList().apply { set(index, updatedProfile) }))

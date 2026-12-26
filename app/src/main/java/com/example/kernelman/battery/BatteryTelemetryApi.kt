@@ -3,12 +3,14 @@ package com.example.kernelman.battery
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.display.DisplayManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.view.Display
 import com.example.kernelman.bypass.BypassMode
 import com.example.kernelman.bypass.BypassModuleManager
 import com.example.kernelman.cpu.CpuException
@@ -40,6 +42,9 @@ data class FastReading(
   val foregroundPackage: String? = null,
   /** KernelMan's own charge limit, only while the bypass module is active and in limit mode. */
   val chargeLimitPct: Int? = null,
+  val cpuMinFreqsKhz: Map<String, Long> = emptyMap(),
+  val cpuMaxFreqsKhz: Map<String, Long> = emptyMap(),
+  val powerHalMinBoost: String? = null,
   val thermal: ThermalSnapshot = ThermalSnapshot(),
 )
 
@@ -59,6 +64,7 @@ object BatteryTelemetryApi {
   private const val tag = "BatteryTelemetryApi"
   // `bypassctl json` reports the same limit but can take seconds, during which every other root command waits.
   private const val BYPASS_DIR = BypassModuleManager.ACTIVE_MODULE_DIR
+  private const val CPUFREQ_DIR = "/sys/devices/system/cpu/cpufreq"
   private const val CLOCK_TICK_MS = 10L
   private const val MAX_TOP_PROCESSES = 6
   private const val MIN_PLAUSIBLE_MICROAMP_READING = 20_000L
@@ -122,6 +128,12 @@ object BatteryTelemetryApi {
             case "${'$'}k" in MODE|CHARGE_LIMIT) echo "BATT|bypass_${'$'}k|${'$'}v" ;; esac
           done 2>/dev/null < "$BYPASS_DIR/config.conf"
         fi
+        kmbatt msm_min_freq /sys/kernel/msm_performance/parameters/cpu_min_freq
+        for p in $CPUFREQ_DIR/policy*; do
+          lo=""; hi=""
+          read -r lo < "${'$'}p/scaling_min_freq" 2>/dev/null; read -r hi < "${'$'}p/scaling_max_freq" 2>/dev/null
+          [ -n "${'$'}lo" ] && echo "FREQ|${'$'}{p##*/}|${'$'}lo|${'$'}hi"
+        done
         """.trimIndent(),
       )
       if (paths == null) {
@@ -155,12 +167,19 @@ object BatteryTelemetryApi {
 
   internal fun parseFast(raw: String): FastReading {
     val values = HashMap<String, String>()
+    val minFreqs = LinkedHashMap<String, Long>()
+    val maxFreqs = LinkedHashMap<String, Long>()
     var foreground: String? = null
     raw.lineSequence().forEach { line ->
       when {
         line.startsWith("BATT|") -> {
           val parts = line.split('|', limit = 3)
           if (parts.size == 3) values[parts[1]] = parts[2].trim()
+        }
+        line.startsWith("FREQ|") -> {
+          val parts = line.split('|')
+          parts.getOrNull(2)?.trim()?.toLongOrNull()?.let { minFreqs[parts[1]] = it }
+          parts.getOrNull(3)?.trim()?.toLongOrNull()?.let { maxFreqs[parts[1]] = it }
         }
         line.startsWith("FG|") -> foreground = parseForegroundPackage(line)
       }
@@ -182,10 +201,16 @@ object BatteryTelemetryApi {
       foregroundPackage = foreground,
       chargeLimitPct =
         values["bypass_CHARGE_LIMIT"]?.toIntOrNull()?.takeIf { BypassMode.fromCliValue(values["bypass_MODE"].orEmpty()) == BypassMode.LIMIT },
+      cpuMinFreqsKhz = minFreqs,
+      cpuMaxFreqsKhz = maxFreqs,
+      powerHalMinBoost = values["msm_min_freq"]?.takeIf { boostFloorKhz(it) > 0L },
       // Same line format as the Monitor tab, so its classification is shared rather than repeated.
       thermal = ThermalApi.parseSnapshot(raw),
     )
   }
+
+  /** Highest clock in a `cpu:kHz cpu:kHz …` floor, or 0 when nothing is being held. */
+  fun boostFloorKhz(raw: String): Long = raw.split(whitespace).mapNotNull { it.substringAfter(':', "").toLongOrNull() }.maxOrNull() ?: 0L
 
   internal fun parseForegroundPackage(line: String): String? = componentRegex.find(line)?.groupValues?.get(1)
 
@@ -295,6 +320,11 @@ object BatteryTelemetryApi {
           uptimeMs = SystemClock.uptimeMillis(),
           bootCount = bootCount(context),
           foregroundPackage = root?.foregroundPackage,
+          screenBrightness = if (screenOn) screenBrightness(context) else null,
+          refreshRateHz = if (screenOn) refreshRateHz(context) else null,
+          cpuMinFreqsKhz = root?.cpuMinFreqsKhz.orEmpty(),
+          cpuMaxFreqsKhz = root?.cpuMaxFreqsKhz.orEmpty(),
+          powerHalMinBoost = root?.powerHalMinBoost,
         ),
       chargerType = if (usbOnline) root?.chargerType ?: pluggedTypeLabel(pluggedType) else null,
       activeChargeLimitPct = root?.chargeLimitPct,
@@ -313,6 +343,14 @@ object BatteryTelemetryApi {
   private fun isAndroidThrottling(context: Context): Boolean =
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
       context.getSystemService(PowerManager::class.java).currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
+
+  private fun screenBrightness(context: Context): Int? =
+    Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, -1).takeIf { it >= 0 }
+
+  /** The panel's real mode; `Display.refreshRate` may be capped for this app alone. */
+  private fun refreshRateHz(context: Context): Double? =
+    context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)?.mode?.refreshRate
+      ?.let { Math.round(it * 10.0) / 10.0 }
 
   fun bootCount(context: Context): Int? =
     Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1).takeIf { it >= 0 }
@@ -338,6 +376,14 @@ object BatteryTelemetryApi {
     done
     """.trimIndent()
 
+  private val timeInStateCommand =
+    """
+    for p in $CPUFREQ_DIR/policy*; do
+      [ -r "${'$'}p/stats/time_in_state" ] || continue
+      while read -r f t; do echo "TIS|${'$'}{p##*/}|${'$'}f|${'$'}t"; done < "${'$'}p/stats/time_in_state"
+    done
+    """.trimIndent()
+
   private val batteryStatsCommand =
     "dumpsys batterystats --checkin 2>/dev/null | grep -E '^[0-9]+,[0-9]+,[il],(${BatteryStatsParser.usedSections.joinToString("|")}),'"
 
@@ -354,13 +400,13 @@ object BatteryTelemetryApi {
         val statsResult = RootShell.run(batteryStatsCommand, logOutput = false)
         val rest =
           RootShell.run(
-            "$wakeupSourcesCommand\nstat -c 'PU|%u|%n' /proc/[0-9]* 2>/dev/null\ncat /proc/[0-9]*/stat 2>/dev/null | sed 's/^/PS|/'\ntrue",
+            "$wakeupSourcesCommand\n$timeInStateCommand\nstat -c 'PU|%u|%n' /proc/[0-9]* 2>/dev/null\ncat /proc/[0-9]*/stat 2>/dev/null | sed 's/^/PS|/'\ntrue",
             logOutput = false,
           )
         val stats =
           BatteryStatsParser
             .parse(statsResult.stdout, bootCount = bootCount(context))
-            .copy(wakeupSources = parseWakeupSources(rest.stdout))
+            .copy(wakeupSources = parseWakeupSources(rest.stdout), cpuTimeInState = parseTimeInState(rest.stdout))
         val processes = diffProcesses(parseProcStats(rest.stdout), SystemClock.elapsedRealtime())
         val top = processes.sortedByDescending(TopProcess::cpuMs).take(MAX_TOP_PROCESSES)
         DeepReading(
@@ -387,6 +433,19 @@ object BatteryTelemetryApi {
       sources[name] = CountedDuration(previous.ms + ms, previous.count + count)
     }
     return sources
+  }
+
+  /** Parses `TIS|policy|kHz|ticks` lines into milliseconds per clock. */
+  internal fun parseTimeInState(raw: String): Map<String, Map<Long, Long>> {
+    val policies = LinkedHashMap<String, LinkedHashMap<Long, Long>>()
+    raw.lineSequence().filter { it.startsWith("TIS|") }.forEach { line ->
+      val parts = line.split('|')
+      val policy = parts.getOrNull(1)?.trim()?.ifEmpty { null } ?: return@forEach
+      val freqKhz = parts.getOrNull(2)?.trim()?.toLongOrNull() ?: return@forEach
+      val ticks = parts.getOrNull(3)?.trim()?.toLongOrNull() ?: return@forEach
+      policies.getOrPut(policy) { LinkedHashMap() }[freqKhz] = ticks * CLOCK_TICK_MS
+    }
+    return policies
   }
 
   /** Parses `PS|<contents of /proc/pid/stat>` and `PU|uid|/proc/pid` lines. */

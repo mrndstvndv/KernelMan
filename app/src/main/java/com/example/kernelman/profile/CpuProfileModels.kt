@@ -2,6 +2,7 @@ package com.example.kernelman.profile
 
 import com.example.kernelman.cpu.CpuPolicy
 import com.example.kernelman.gpu.GpuPolicy
+import com.example.kernelman.powerhint.TouchBoostConfig
 import com.example.kernelman.ui.screen.CpuPolicyDraft
 import com.example.kernelman.ui.screen.GpuPolicyDraft
 import com.example.kernelman.swap.SwapApplyStatus
@@ -46,6 +47,8 @@ data class CpuProfile(
   val updatedAtEpochMs: Long,
   val policies: List<CpuProfilePolicy> = emptyList(),
   val gpuPolicies: List<GpuProfilePolicy> = emptyList(),
+  /** Null leaves the touch boost alone, which is what profiles saved before it existed do. */
+  val touchBoost: TouchBoostConfig? = null,
 )
 
 @Serializable
@@ -68,6 +71,7 @@ data class GpuProfilePolicy(
 data class KernelProfileSnapshot(
   val cpuPolicies: List<CpuProfilePolicy> = emptyList(),
   val gpuPolicies: List<GpuProfilePolicy> = emptyList(),
+  val touchBoost: TouchBoostConfig? = null,
 )
 
 data class CpuProfileState(
@@ -114,6 +118,7 @@ fun buildProfileSnapshot(
   cpuDrafts: Map<String, CpuPolicyDraft>,
   gpuPolicies: List<GpuPolicy>,
   gpuDrafts: Map<String, GpuPolicyDraft>,
+  touchBoost: TouchBoostConfig? = null,
 ): KernelProfileSnapshot {
   val savedCpuPolicies =
     cpuPolicies
@@ -146,7 +151,7 @@ fun buildProfileSnapshot(
     throw IllegalArgumentException("No CPU or GPU settings available to save in a profile")
   }
 
-  return KernelProfileSnapshot(cpuPolicies = savedCpuPolicies, gpuPolicies = savedGpuPolicies)
+  return KernelProfileSnapshot(cpuPolicies = savedCpuPolicies, gpuPolicies = savedGpuPolicies, touchBoost = touchBoost)
 }
 
 fun findProfileCompatibilityIssue(profile: CpuProfile, cpuPolicies: List<CpuPolicy>, gpuPolicies: List<GpuPolicy>): String? {

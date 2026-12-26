@@ -1038,4 +1038,53 @@ object KernelIcons {
       close()
     }
   }
+
+  val Touch: ImageVector by lazy {
+    icon("Touch") {
+      moveTo(9f, 11.24f)
+      verticalLineTo(7.5f)
+      curveTo(9f, 6.12f, 10.12f, 5f, 11.5f, 5f)
+      curveTo(12.88f, 5f, 14f, 6.12f, 14f, 7.5f)
+      verticalLineTo(11.24f)
+      curveTo(15.21f, 10.43f, 16f, 9.06f, 16f, 7.5f)
+      curveTo(16f, 5.01f, 13.99f, 3f, 11.5f, 3f)
+      curveTo(9.01f, 3f, 7f, 5.01f, 7f, 7.5f)
+      curveTo(7f, 9.06f, 7.79f, 10.43f, 9f, 11.24f)
+      close()
+      moveTo(18.84f, 15.87f)
+      lineTo(14.3f, 13.61f)
+      curveTo(14.13f, 13.54f, 13.95f, 13.5f, 13.76f, 13.5f)
+      horizontalLineTo(13f)
+      verticalLineTo(7.5f)
+      curveTo(13f, 6.67f, 12.33f, 6f, 11.5f, 6f)
+      curveTo(10.67f, 6f, 10f, 6.67f, 10f, 7.5f)
+      verticalLineTo(18.24f)
+      lineTo(6.57f, 17.52f)
+      curveTo(6.49f, 17.51f, 6.42f, 17.49f, 6.33f, 17.49f)
+      curveTo(6.02f, 17.49f, 5.74f, 17.62f, 5.54f, 17.82f)
+      lineTo(4.75f, 18.62f)
+      lineTo(9.69f, 23.56f)
+      curveTo(9.96f, 23.83f, 10.34f, 24f, 10.75f, 24f)
+      horizontalLineTo(17.54f)
+      curveTo(18.29f, 24f, 18.87f, 23.45f, 18.98f, 22.72f)
+      lineTo(19.73f, 17.45f)
+      curveTo(19.74f, 17.38f, 19.75f, 17.31f, 19.75f, 17.25f)
+      curveTo(19.75f, 16.63f, 19.37f, 16.09f, 18.84f, 15.87f)
+      close()
+    }
+  }
+
+  val Heart: ImageVector by lazy {
+    icon("Heart") {
+      moveTo(12f, 21.35f)
+      lineTo(10.55f, 20.03f)
+      curveTo(5.4f, 15.36f, 2f, 12.28f, 2f, 8.5f)
+      curveTo(2f, 5.42f, 4.42f, 3f, 7.5f, 3f)
+      curveTo(9.24f, 3f, 10.91f, 3.81f, 12f, 5.09f)
+      curveTo(13.09f, 3.81f, 14.76f, 3f, 16.5f, 3f)
+      curveTo(19.58f, 3f, 22f, 5.42f, 22f, 8.5f)
+      curveTo(22f, 12.28f, 18.6f, 15.36f, 13.45f, 20.04f)
+      close()
+    }
+  }
 }

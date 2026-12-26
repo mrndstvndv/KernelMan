@@ -28,6 +28,12 @@ class BatteryReportExporterTest {
       activeProfileName = "Balanced",
     )
 
+  private val residency =
+    listOf(
+      ClusterFreqResidency("policy0", 1_000L, 364_800L, avgFreqMhz = 912.4, highBandPct = 41.3, minPinnedPct = 75.0, topFrequencies = listOf(FreqShare(1_843_200L, 41.0), FreqShare(364_800L, 35.0))),
+      ClusterFreqResidency("policy7", 1_000L, 480_000L, avgFreqMhz = 1_100.0, highBandPct = 2.0),
+    )
+
   // Newest first: 5 is active, 4 ended a day ago, and so on back to 1.
   private val cycles =
     (1L..5L).map { id ->
@@ -47,7 +53,11 @@ class BatteryReportExporterTest {
         screenOffDropPct = 10.0,
         batteryTempAvgC = 31.4,
         batteryTempPeakC = 41.2,
-        activeProfileName = "Balanced",
+        activeProfileName = if (id == 2L) "Saver" else "Balanced",
+        chargeFullUah = 4_500_000L,
+        chargeFullDesignUah = 5_000_000L,
+        hardwareCycleCount = 719,
+        cpuFreqResidency = if (id < 4L) emptyList() else residency,
       )
     }
 
@@ -61,7 +71,14 @@ class BatteryReportExporterTest {
 
   private val samples =
     listOf(
-      sample(cycleId = 5L, tsMs = now - HOUR).copy(foregroundPackage = "com.example.game", topProcesses = listOf(TopProcess("com.example.game", 77, 10_001, 5_000L, 42.5))),
+      sample(cycleId = 5L, tsMs = now - HOUR).copy(
+        screenOn = true,
+        screenBrightness = 128,
+        refreshRateHz = 120.0,
+        cpuMinFreqsKhz = mapOf("policy0" to 1_843_200L),
+        cpuMaxFreqsKhz = mapOf("policy0" to 2_016_000L),
+        powerHalMinBoost = "0:1843200",
+        foregroundPackage = "com.example.game", topProcesses = listOf(TopProcess("com.example.game", 77, 10_001, 5_000L, 42.5))),
       sample(cycleId = 4L, tsMs = now - 2 * DAY + 1),
       sample(cycleId = 1L, tsMs = now - 5 * DAY),
     )
@@ -82,16 +99,16 @@ class BatteryReportExporterTest {
     )
 
   @Test
-  fun `json round trips with schema version one`() {
+  fun `json round trips with schema version two`() {
     val bundle = bundle(ExportScope.All)
     val raw = BatteryReportExporter.toJson(bundle)
 
     assertEquals(bundle, BatteryReportExporter.fromJson(raw))
     val root = Json.parseToJsonElement(raw).jsonObject
-    assertEquals("1", root.getValue("schemaVersion").jsonPrimitive.content)
+    assertEquals("2", root.getValue("schemaVersion").jsonPrimitive.content)
     assertEquals("all", root.getValue("exportScope").jsonObject.getValue("key").jsonPrimitive.content)
     assertEquals(
-      setOf("schemaVersion", "exportedAtMs", "exportScope", "device", "cycles", "plugSessions", "timelineSamples", "appUsage", "kernelWakelocks", "heatSpikes", "anomalies"),
+      setOf("schemaVersion", "exportedAtMs", "exportScope", "device", "cycles", "plugSessions", "timelineSamples", "appUsage", "kernelWakelocks", "heatSpikes", "anomalies", "healthSummary", "profileComparisons", "repeatOffenders", "cycleTrends"),
       root.keys,
     )
   }
@@ -100,10 +117,11 @@ class BatteryReportExporterTest {
   fun `json uses the documented field names`() {
     val root = Json.parseToJsonElement(BatteryReportExporter.toJson(bundle(ExportScope.CurrentCycle))).jsonObject
     val sample = root.getValue("timelineSamples").jsonArray.single().jsonObject
-    listOf("tsMs", "trigger", "pct", "mV", "mA", "mW", "batteryTempC", "cpuTempC", "skinTempC", "throttling", "screenOn", "usbOnline", "charging", "bypass", "fgPackage", "topProcesses")
+    listOf("tsMs", "trigger", "pct", "mV", "mA", "mW", "batteryTempC", "cpuTempC", "skinTempC", "throttling", "screenOn", "usbOnline", "charging", "bypass", "fgPackage", "topProcesses", "screenBrightness", "refreshRateHz", "cpuMinFreqsKhz", "cpuMaxFreqsKhz", "powerHalMinBoost")
       .forEach { assertTrue("missing $it", it in sample) }
     val cycle = root.getValue("cycles").jsonArray.single().jsonObject
     assertEquals(10.0, cycle.getValue("screenOnDrainPctPerHour").jsonPrimitive.content.toDouble(), 0.001)
+    assertEquals("policy0", cycle.getValue("cpuFreqResidency").jsonArray.first().jsonObject.getValue("policyName").jsonPrimitive.content)
     assertEquals("true", bundleSession(ExportScope.SelectedCycles(setOf(4L))).getValue("endedCycle").jsonPrimitive.content)
   }
 
@@ -178,7 +196,7 @@ class BatteryReportExporterTest {
   fun `markdown brief covers every section`() {
     val brief = BatteryReportExporter.toMarkdown(bundle(ExportScope.CurrentCycle), TimeZone.getTimeZone("UTC"))
 
-    listOf("# KernelMan Battery Brief", "## Cycles", "## Needs attention", "## Heat", "## Top consumers", "## Plug-ins and charges").forEach {
+    listOf("# KernelMan Battery Brief", "## Cycles", "## Needs attention", "## Health & projection", "## Heat", "## CPU scaling & residency", "## Top consumers", "## Plug-ins and charges").forEach {
       assertTrue("missing $it", brief.contains(it))
     }
     assertTrue(brief.contains("4500 mAh full · 5000 mAh design (90% health) · 719 hardware cycles"))
@@ -190,6 +208,48 @@ class BatteryReportExporterTest {
     assertTrue(brief.contains("| Bypass |"))
     assertTrue(brief.contains("`qcom_rx_wakelock` 10m ×3"))
     assertFalse("no unresolved values leak into the text", brief.contains("null"))
+  }
+
+  @Test
+  fun `markdown reports health and clocks`() {
+    val brief = BatteryReportExporter.toMarkdown(bundle(ExportScope.CurrentCycle), TimeZone.getTimeZone("UTC"))
+    assertTrue(brief.contains("- Fuel gauge: 4500 mAh of 5000 mAh · 90.0% · 719 hardware cycles"))
+    // 10% lost in 719 cycles leaves as many again until 80%.
+    assertTrue(brief.contains("- To 80% health: ~719 full cycles"))
+    assertTrue(brief.contains("(EARLY_ESTIMATE, 5.0 days observed)"))
+    assertTrue(brief.contains("| Recent | 2 | 12h 0m | 4h 0m | 10.0 | 1.3 | 88% | 31.4 |"))
+    assertTrue(brief.contains("| #5 | LITTLE (policy0) | 912 | 41.3% | 75% | 1843 MHz 41%, 365 MHz 35% |"))
+    assertTrue(brief.contains("| #5 | BIG (policy7) | 1100 | 2.0% | – |"))
+    assertTrue(brief.contains("brightness avg 128 (max 128) · refresh 120 Hz ×1 · PowerHAL floor held in 1 of 1 readings, last `0:1843200`"))
+  }
+
+  @Test
+  fun `profiles and offenders stay within the exported cycles`() {
+    val flags = listOf(4L, 5L).map { anomaly.copy(cycleId = it) }
+    fun export(scope: ExportScope) = BatteryReportExporter.buildBundle(scope, now, device, cycles = cycles, anomalies = flags)
+
+    val all = export(ExportScope.All)
+    assertEquals(listOf("Balanced", "Saver"), all.profileComparisons.map(ProfileComparisonRow::profileName))
+    assertEquals(listOf("Chat"), all.repeatOffenders.map(RepeatOffender::name))
+    val brief = BatteryReportExporter.toMarkdown(all)
+    assertTrue(brief.contains("## Profile comparison"))
+    assertTrue(brief.contains("Repeat offenders: Chat (2 cycles, mostly BG_DRAIN)"))
+
+    val current = export(ExportScope.CurrentCycle)
+    assertEquals(1, current.profileComparisons.size)
+    assertTrue("apps from cycles the user left out aren't named", current.repeatOffenders.isEmpty())
+    assertEquals("ageing needs the whole history", all.healthSummary, current.healthSummary)
+    assertFalse(BatteryReportExporter.toMarkdown(current).contains("## Profile comparison"))
+  }
+
+  @Test
+  fun `reports written before schema two can still be read`() {
+    val raw = BatteryReportExporter.toJson(bundle(ExportScope.CurrentCycle))
+    val added = setOf("healthSummary", "cycleTrends", "profileComparisons", "repeatOffenders")
+    val old = JsonObject(Json.parseToJsonElement(raw).jsonObject.filterKeys { it !in added } + ("schemaVersion" to JsonPrimitive(1)))
+    val bundle = BatteryReportExporter.fromJson(old.toString())
+    assertEquals(1, bundle.schemaVersion)
+    assertNull(bundle.healthSummary)
   }
 
   @Test

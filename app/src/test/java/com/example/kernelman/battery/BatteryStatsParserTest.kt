@@ -164,6 +164,61 @@ class BatteryStatsParserTest {
   }
 
   @Test
+  fun `clock times survive reboots and android's own resets`() {
+    var anchor = StatsAnchor(clocks(slowMs = 1_000L, fastMs = 100L))
+    anchor = anchor.advance(clocks(slowMs = 5_000L, fastMs = 300L))
+    assertEquals(mapOf(300L to 4_000L, 900L to 200L), anchor.total().cpuTimeInState.getValue("policy0"))
+
+    // Batterystats restarts, cpufreq doesn't.
+    anchor = anchor.advance(clocks(slowMs = 6_000L, fastMs = 300L).copy(batteryRealtimeMs = 1L))
+    assertEquals(mapOf(300L to 5_000L, 900L to 200L), anchor.total().cpuTimeInState.getValue("policy0"))
+
+    // A reboot restarts cpufreq.
+    anchor = anchor.advance(clocks(slowMs = 50L, fastMs = 20L, boot = 2))
+    assertEquals(mapOf(300L to 5_050L, 900L to 220L), anchor.total().cpuTimeInState.getValue("policy0"))
+    anchor = anchor.advance(clocks(slowMs = 150L, fastMs = 20L, boot = 2))
+    assertEquals(mapOf(300L to 5_150L, 900L to 220L), anchor.total().cpuTimeInState.getValue("policy0"))
+
+    // Someone writes to cpufreq's reset node.
+    anchor = anchor.advance(clocks(slowMs = 10L, fastMs = 0L, boot = 2))
+    assertEquals(mapOf(300L to 5_160L, 900L to 220L), anchor.total().cpuTimeInState.getValue("policy0"))
+
+    // A failed read changes nothing.
+    anchor = anchor.advance(snapshot(9_000L, 100L).copy(bootCount = 2))
+    assertEquals(mapOf(300L to 5_160L, 900L to 220L), anchor.total().cpuTimeInState.getValue("policy0"))
+  }
+
+  @Test
+  fun `a cycle begun before clocks were recorded does not inherit the time since boot`() {
+    var anchor = StatsAnchor(snapshot(1_000L, 100L))
+    anchor = anchor.advance(clocks(slowMs = 90_000_000L, fastMs = 5_000L))
+    assertEquals(0L, anchor.total().cpuTimeInState.getValue("policy0").values.sum())
+    anchor = anchor.advance(clocks(slowMs = 90_000_700L, fastMs = 5_300L))
+    assertEquals(mapOf(300L to 700L, 900L to 300L), anchor.total().cpuTimeInState.getValue("policy0"))
+    assertEquals("other counters still cover the whole cycle", 0L, anchor.baseline.cpuTimeInState.getValue("policy0").getValue(300L) - 90_000_000L)
+  }
+
+  @Test
+  fun `clock times are condensed per cluster`() {
+    val clocks = (1L..8L).associate { it * 300_000L to if (it == 1L) 600L else if (it == 8L) 300L else if (it == 7L) 100L else 0L }
+    fun sample(minKhz: Long, screenOn: Boolean = true) =
+      TelemetrySample(tsMs = 0L, trigger = "TEST", screenOn = screenOn, elapsedRealtimeMs = 0L, uptimeMs = 0L, cpuMinFreqsKhz = mapOf("policy7" to minKhz))
+    val samples = listOf(sample(600_000L), sample(300_000L), sample(300_000L), sample(300_000L), sample(1_800_000L, screenOn = false))
+
+    val rows = CpuResidencyCalculator.build(mapOf("policy7" to clocks, "policy0" to mapOf(300_000L to 5L), "policy3" to mapOf(300_000L to 0L)), samples)
+
+    assertEquals("unused clusters are left out", listOf("policy0", "policy7"), rows.map(ClusterFreqResidency::policyName))
+    val prime = rows.last()
+    assertEquals(1_000L, prime.totalMs)
+    assertEquals(300_000L, prime.lowestFreqKhz)
+    assertEquals(40.0, prime.highBandPct, 0.001)
+    assertEquals(1_110.0, prime.avgFreqMhz, 0.001)
+    assertEquals(25.0, prime.minPinnedPct!!, 0.001)
+    assertEquals(listOf(FreqShare(300_000L, 60.0), FreqShare(2_400_000L, 30.0), FreqShare(2_100_000L, 10.0)), prime.topFrequencies)
+    assertNull("no readings, no claim", rows.first().minPinnedPct)
+  }
+
+  @Test
   fun `a failed dump keeps the previous totals`() {
     var anchor = StatsAnchor(snapshot(1_000L, 100L))
     anchor = anchor.advance(snapshot(2_000L, 400L))
@@ -224,6 +279,9 @@ class BatteryStatsParserTest {
     val rows = AppUsageCalculator.kernelRows(cycleId = 1L, total = total)
     assertEquals(listOf("qcom_rx_wakelock"), rows.map(KernelWakelockDelta::name))
   }
+
+  private fun clocks(slowMs: Long, fastMs: Long, boot: Int = 1) =
+    snapshot(realtimeMs = 5_000L, cpuMs = 100L).copy(bootCount = boot, cpuTimeInState = mapOf("policy0" to mapOf(300L to slowMs, 900L to fastMs)))
 
   private fun snapshot(
     realtimeMs: Long,

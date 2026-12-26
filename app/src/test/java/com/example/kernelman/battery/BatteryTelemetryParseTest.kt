@@ -159,6 +159,36 @@ class BatteryTelemetryParseTest {
   }
 
   @Test
+  fun `parses clock limits and the powerhal floor`() {
+    val boosted =
+      BatteryTelemetryApi.parseFast(
+        """
+        BATT|capacity|54
+        BATT|msm_min_freq|0:1843200 1:1843200 2:1843200 3:1286400 4:1286400 5:1286400 6:1286400 7:1651200
+        FREQ|policy0|1843200|2016000
+        FREQ|policy3|1286400|
+        FREQ|policy7|bad|2918400
+        FREQ|
+        """.trimIndent(),
+      )
+    assertEquals(mapOf("policy0" to 1_843_200L, "policy3" to 1_286_400L), boosted.cpuMinFreqsKhz)
+    assertEquals(mapOf("policy0" to 2_016_000L, "policy7" to 2_918_400L), boosted.cpuMaxFreqsKhz)
+    assertEquals(1_843_200L, BatteryTelemetryApi.boostFloorKhz(boosted.powerHalMinBoost!!))
+
+    val idle = BatteryTelemetryApi.parseFast("BATT|msm_min_freq|0:0 1:0 2:0 3:0 4:0 5:0 6:0 7:0")
+    assertNull("a floor of zero is no boost", idle.powerHalMinBoost)
+    assertTrue(idle.cpuMinFreqsKhz.isEmpty())
+    assertNull(BatteryTelemetryApi.parseFast(fixture).powerHalMinBoost)
+  }
+
+  @Test
+  fun `parses time in state into milliseconds per clock`() {
+    val times =
+      BatteryTelemetryApi.parseTimeInState("WS|1|1|x\nTIS|policy0|364800|17376040\nTIS|policy0|441600|0\nTIS|policy7|480000|5\nTIS|policy7|freq|x\nTIS|\nPS|1 (init) S")
+    assertEquals(mapOf("policy0" to mapOf(364_800L to 173_760_400L, 441_600L to 0L), "policy7" to mapOf(480_000L to 50L)), times)
+  }
+
+  @Test
   fun `merges wakeup sources that share a name`() {
     val sources = BatteryTelemetryApi.parseWakeupSources("WS|12945825|1486|qcom_rx_wakelock\nWS|100|2|epoll|odd\nWS|175|1|qcom_rx_wakelock\nWS|x|1|bad\nPS|1 (init) S")
     assertEquals(mapOf("qcom_rx_wakelock" to CountedDuration(12_946_000L, 1_487), "epoll|odd" to CountedDuration(100L, 2)), sources)

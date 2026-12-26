@@ -40,8 +40,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.kernelman.cpu.CpuClusters
 import com.example.kernelman.cpu.CpuPolicy
 import com.example.kernelman.gpu.GpuPolicy
+import com.example.kernelman.powerhint.TouchBoostConfig
+import com.example.kernelman.powerhint.TouchBoostPreset
 import com.example.kernelman.profile.CpuProfile
 import com.example.kernelman.profile.GpuProfilePolicy
 import com.example.kernelman.profile.findProfileCompatibilityIssue
@@ -262,6 +265,9 @@ fun ProfileCard(
               detail = formatGpuSpecDetail(policy),
             )
           }
+          profile.touchBoost?.let { touchBoost ->
+            PolicySpecRow(tag = "Touch", range = "${touchBoost.preset.label} boost", detail = formatTouchBoostDetail(touchBoost))
+          }
         }
       }
     }
@@ -355,6 +361,13 @@ private fun formatPolicyShortLabel(policyName: String): String =
     policyName
   }
 
+private fun formatTouchBoostDetail(touchBoost: TouchBoostConfig): String? {
+  if (touchBoost.preset == TouchBoostPreset.STOCK || touchBoost.preset == TouchBoostPreset.OFF) return null
+  return CpuClusters.sort(touchBoost.clusterMinFreqKhz.keys).joinToString(" / ") { name ->
+    touchBoost.clusterMinFreqKhz[name]?.takeIf { it > 0L }?.let(::formatKhz) ?: "off"
+  }
+}
+
 private fun formatGpuSpecDetail(policy: GpuProfilePolicy): String {
   val parts = buildList {
     policy.governor?.takeIf(String::isNotBlank)?.let(::add)
@@ -394,9 +407,9 @@ fun ProfileDialogHost(
                 text =
                   nameError
                     ?: if (hasDrafts) {
-                      "Saves the current screen selections, including unsaved CPU and GPU edits."
+                      "Saves the current screen selections, including unsaved edits."
                     } else {
-                      "Saves the currently applied CPU and GPU values."
+                      "Saves the currently applied values."
                     },
               )
             },
@@ -447,7 +460,7 @@ fun ProfileDialogHost(
       AlertDialog(
         onDismissRequest = { if (profileActionInFlight == null) onDismiss() },
         title = { Text(text = "Update profile?") },
-        text = { Text(text = "Replace \"$profileName\" with the current CPU and GPU selections?") },
+        text = { Text(text = "Replace \"$profileName\" with the current selections?") },
         confirmButton = {
           Button(onClick = onConfirmUpdate, enabled = profileActionInFlight == null) {
             Text(if (profileActionInFlight is ProfileAction.Updating) "Updating…" else "Update")
@@ -488,7 +501,7 @@ fun ProfileDialogHost(
       AlertDialog(
         onDismissRequest = { if (profileActionInFlight == null) onDismiss() },
         title = { Text(text = "Apply profile?") },
-        text = { Text(text = "This will discard your unsaved CPU and GPU edits and apply the saved values.") },
+        text = { Text(text = "This will discard your unsaved edits and apply the saved values.") },
         confirmButton = {
           Button(onClick = onConfirmApply, enabled = profileActionInFlight == null) {
             Text(if (profileActionInFlight is ProfileAction.Applying) "Applying…" else "Apply")

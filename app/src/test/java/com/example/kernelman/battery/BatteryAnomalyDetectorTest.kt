@@ -202,6 +202,45 @@ class BatteryAnomalyDetectorTest {
   }
 
   @Test
+  fun `flags a touch boost that keeps the clocks up`() {
+    fun boosted(minute: Int, batteryC: Double = 33.0) =
+      sample(minute, 80, screenOn = true, batteryC = batteryC)
+        .copy(cpuMinFreqsKhz = mapOf("policy0" to 1_843_200L, "policy3" to 1_286_400L, "policy7" to 1_651_200L), powerHalMinBoost = "0:1843200 3:1286400 7:1651200")
+    fun idle(minute: Int) = sample(minute, 80, screenOn = true).copy(cpuMinFreqsKhz = mapOf("policy0" to 364_800L, "policy3" to 480_000L, "policy7" to 480_000L))
+    fun pinned(samples: List<TelemetrySample>) = detect(CycleDetail(healthyCycle.copy(cpuFreqResidency = residency), samples = samples))
+
+    val watch = pinned((0..1).map { boosted(it) } + (2..3).map(::idle)).only(AnomalyRule.BOOST_FLOOR_PINNED)
+    assertEquals(AnomalySeverity.WATCH, watch.severity)
+    assertEquals("Touch boost kept your processor speed floor high on most of this cycle, adding extra heat and drain.", watch.plainSummary)
+    assertEquals("50.0", watch.evidence.getValue("pinnedPct").jsonPrimitive.content)
+    assertEquals("policy0 50%, policy3 50%, policy7 50%", watch.evidence.getValue("pinnedPctByCluster").jsonPrimitive.content)
+    assertEquals("0:1843200 3:1286400 7:1651200", watch.evidence.getValue("powerHalMinBoost").jsonPrimitive.content)
+    assertEquals("policy0 31%", watch.evidence.getValue("highBandPctByCluster").jsonPrimitive.content)
+
+    assertEquals(AnomalySeverity.WARNING, pinned((0..3).map { boosted(it) }).only(AnomalyRule.BOOST_FLOOR_PINNED).severity)
+    val warm = (0..1).map { boosted(it, batteryC = 37.5) } + (2..3).map(::idle)
+    assertEquals("heat makes it worth acting on", AnomalySeverity.WARNING, pinned(warm).only(AnomalyRule.BOOST_FLOOR_PINNED).severity)
+
+    assertTrue("idle floors are fine", pinned((0..9).map(::idle)).isEmpty())
+    assertTrue("too few readings", pinned((0..2).map { boosted(it) }).isEmpty())
+    assertTrue("plugged in", pinned((0..5).map { boosted(it).copy(usbOnline = true) }).isEmpty())
+    assertTrue("screen off", pinned((0..5).map { boosted(it).copy(screenOn = false) }).isEmpty())
+    assertTrue("a rare touch", pinned((0..2).map { boosted(it) } + (3..9).map(::idle)).isEmpty())
+  }
+
+  @Test
+  fun `a high floor without a powerhal request is not blamed on touch boost`() {
+    val samples = (0..5).map { sample(it, 80, screenOn = true).copy(cpuMinFreqsKhz = mapOf("policy0" to 1_344_000L)) }
+    val anomaly = detect(CycleDetail(healthyCycle, samples = samples)).only(AnomalyRule.BOOST_FLOOR_PINNED)
+    assertFalse(anomaly.plainSummary.contains("Touch boost"))
+    // A cluster that can't go below 900 MHz isn't pinned at 1.3 GHz.
+    val slowest = residency.map { it.copy(lowestFreqKhz = 900_000L) }
+    assertTrue(detect(CycleDetail(healthyCycle.copy(cpuFreqResidency = slowest), samples = samples)).isEmpty())
+  }
+
+  private val residency = listOf(ClusterFreqResidency("policy0", totalMs = HOUR, lowestFreqKhz = 364_800L, avgFreqMhz = 900.0, highBandPct = 31.0))
+
+  @Test
   fun `most serious flags come first`() {
     val anomalies =
       detect(

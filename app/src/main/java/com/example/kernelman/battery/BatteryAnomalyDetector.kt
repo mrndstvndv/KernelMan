@@ -1,5 +1,6 @@
 package com.example.kernelman.battery
 
+import com.example.kernelman.cpu.CpuClusters
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -42,6 +43,12 @@ object BatteryAnomalyDetector {
 
   private const val BG_NETWORK_BYTES = 100_000_000L
 
+  private const val MIN_BOOST_CHECKPOINTS = 4
+  private const val HIGH_FLOOR_KHZ = 1_000_000L
+  private const val PINNED_WATCH_PCT = 40.0
+  private const val PINNED_WARNING_PCT = 65.0
+  private const val PINNED_WARM_BATTERY_C = 37.0
+
   /** Kernel-side mirrors of app wakelocks or of simply being plugged in; naming them would blame nobody useful. */
   private val ignoredKernelWakelocks = listOf("PowerManagerService", "ssusb", "usb", "charger", "power-supply", "battery")
 
@@ -55,7 +62,8 @@ object BatteryAnomalyDetector {
         context.hotCharging() +
         context.sustainedHeat() +
         context.runawayDrain() +
-        context.networkChatter()
+        context.networkChatter() +
+        context.pinnedBoostFloor()
     ).sortedByDescending { it.severity }
   }
 
@@ -406,6 +414,67 @@ object BatteryAnomalyDetector {
               ),
           )
         }
+
+    /** A clock floor that stays up while the screen is on keeps the CPU from ever slowing down between touches. */
+    fun pinnedBoostFloor(): List<BatteryAnomaly> {
+      val readings = samples.filter { it.screenOn && !it.usbOnline && it.cpuMinFreqsKhz.isNotEmpty() }
+      if (readings.size < MIN_BOOST_CHECKPOINTS) return emptyList()
+      val lowestKhz = cycle.cpuFreqResidency.associate { it.policyName to it.lowestFreqKhz }
+      fun pinnedPolicies(sample: TelemetrySample) =
+        sample.cpuMinFreqsKhz.filter { (policy, khz) -> khz >= maxOf(HIGH_FLOOR_KHZ, (lowestKhz[policy] ?: 0L) * 2) }.keys
+      fun boost(sample: TelemetrySample) = sample.powerHalMinBoost?.takeIf { BatteryTelemetryApi.boostFloorKhz(it) >= HIGH_FLOOR_KHZ }
+      fun share(count: Int) = count * 100.0 / readings.size
+
+      val pinnedPctByPolicy = readings.flatMap(::pinnedPolicies).groupingBy { it }.eachCount().mapValues { share(it.value) }
+      val boosted = readings.filter { boost(it) != null }
+      val worstPct = maxOf(pinnedPctByPolicy.values.maxOrNull() ?: 0.0, share(boosted.size))
+      if (worstPct < PINNED_WATCH_PCT) return emptyList()
+
+      val affected = readings.filter { boost(it) != null || pinnedPolicies(it).isNotEmpty() }
+      val batteryC = affected.mapNotNull(TelemetrySample::batteryTempC).takeIf { it.isNotEmpty() }?.average()
+      val warm = batteryC != null && batteryC >= PINNED_WARM_BATTERY_C
+      // Without PowerHAL asking for it, the floor is more likely a profile's own minimum clock.
+      val fromTouchBoost = boosted.isNotEmpty()
+      fun perPolicy(values: Map<String, Any>) = CpuClusters.sort(values.keys).joinToString { "$it ${values[it]}" }.ifEmpty { null }
+      return listOf(
+        anomaly(
+          rule = AnomalyRule.BOOST_FLOOR_PINNED,
+          severity = if (worstPct >= PINNED_WARNING_PCT || warm) AnomalySeverity.WARNING else AnomalySeverity.WATCH,
+          displayName = if (fromTouchBoost) "Touch boost" else "Processor speed floor",
+          title = "Your processor rarely slowed down",
+          summary =
+            if (fromTouchBoost) {
+              "Touch boost kept your processor speed floor high on most of this cycle, adding extra heat and drain."
+            } else {
+              "Your processor's minimum speed was held high for much of this cycle, adding extra heat and drain."
+            },
+          hint =
+            if (fromTouchBoost) {
+              "Open a profile in KernelMan and try Balanced Touch Boost to lower the touch floor."
+            } else {
+              "Open your profile in KernelMan and lower the minimum CPU speed, or try Balanced Touch Boost."
+            },
+          evidence =
+            listOf(
+              "pinnedPct" to worstPct,
+              "pinnedPctByCluster" to perPolicy(pinnedPctByPolicy.mapValues { "${BatteryFormat.decimal(it.value, 0)}%" }),
+              "medianMinFloorsKhz" to
+                perPolicy(
+                  readings
+                    .flatMap { it.cpuMinFreqsKhz.entries }
+                    .groupBy({ it.key }, { it.value })
+                    .mapValues { (_, floors) -> floors.sorted()[floors.size / 2] },
+                ),
+              "highBandPctByCluster" to
+                perPolicy(cycle.cpuFreqResidency.associate { it.policyName to "${BatteryFormat.decimal(it.highBandPct, 0)}%" }),
+              "powerHalBoostPct" to share(boosted.size),
+              "powerHalMinBoost" to boosted.lastOrNull()?.powerHalMinBoost,
+              "batteryTempC" to batteryC,
+              "screenOnCheckpoints" to readings.size,
+            ),
+        ),
+      )
+    }
 
     /** Process CPU is measured between per-app snapshots, so part of it may belong to use before the screen went off. */
     private fun wasIdleThroughout(end: TelemetrySample, windowMs: Long): Boolean {

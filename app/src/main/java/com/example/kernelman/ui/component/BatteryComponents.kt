@@ -776,6 +776,7 @@ fun anomalyIcon(anomaly: BatteryAnomaly): ImageVector =
     -> KernelIcons.Thermometer
     AnomalyRule.SLEEP_BLOCKER -> KernelIcons.Moon
     AnomalyRule.RUNAWAY_DRAIN_SPIKE -> KernelIcons.Warning
+    AnomalyRule.BOOST_FLOOR_PINNED -> KernelIcons.Touch
     else -> KernelIcons.Chip
   }
 
@@ -897,7 +898,7 @@ private fun ConsumerRow(
 }
 
 @Composable
-private fun ProportionBar(fraction: Float, color: Color) {
+internal fun ProportionBar(fraction: Float, color: Color) {
   val track = MaterialTheme.colorScheme.surfaceContainerHighest
   Canvas(modifier = Modifier.fillMaxWidth().height(6.dp)) {
     val radius = size.height / 2f

@@ -12,12 +12,18 @@ import com.example.kernelman.gpu.GpuError
 import com.example.kernelman.gpu.GpuException
 import com.example.kernelman.gpu.GpuPolicy
 import com.example.kernelman.gpu.GpuPolicyApi
+import com.example.kernelman.powerhint.TouchBoostApi
+import com.example.kernelman.powerhint.TouchBoostConfig
+import com.example.kernelman.powerhint.TouchBoostPatcher
+import com.example.kernelman.powerhint.TouchBoostPreset
+import com.example.kernelman.powerhint.TouchBoostSupportState
 import com.example.kernelman.profile.CpuProfile
 import com.example.kernelman.profile.CpuProfileRepository
 import com.example.kernelman.profile.KernelProfileApplier
 import com.example.kernelman.profile.KernelProfileSnapshot
 import com.example.kernelman.profile.buildProfileSnapshot
 import com.example.kernelman.profile.toKernelProfileErrorMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -76,13 +82,21 @@ data class CpuScreenState(
   val currentGpuFreqsHz: Map<String, Long?> = emptyMap(),
   val gpuDrafts: Map<String, GpuPolicyDraft> = emptyMap(),
   val savingGpuPolicyName: String? = null,
+  /** Null until checked, which only the profile editor needs. */
+  val touchBoostSupport: TouchBoostSupportState? = null,
+  /** Null shows, and saves, what is currently in effect. */
+  val touchBoostDraft: TouchBoostConfig? = null,
+  val isApplyingTouchBoost: Boolean = false,
   val profiles: List<CpuProfile> = emptyList(),
   val lastAppliedProfileId: String? = null,
   val isProfilesSheetVisible: Boolean = false,
   val profileDialogState: ProfileDialogState? = null,
   val profileActionInFlight: ProfileAction? = null,
   val errorMessage: String? = null,
-)
+) {
+  val hasDrafts: Boolean
+    get() = cpuDrafts.isNotEmpty() || gpuDrafts.isNotEmpty() || touchBoostDraft != null
+}
 
 class CpuViewModel(application: Application) : AndroidViewModel(application) {
   private companion object {
@@ -102,6 +116,7 @@ class CpuViewModel(application: Application) : AndroidViewModel(application) {
   val profileSavedEvents: SharedFlow<Unit> = mutableProfileSavedEvents.asSharedFlow()
 
   private var frequencyPollingJob: Job? = null
+  private var isEditingProfile = false
 
   init {
     Log.d(tag, "init")
@@ -118,7 +133,7 @@ class CpuViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
           while (isActive) {
             val state = uiState.value
-            if (state.savingCpuPolicyName == null && state.savingGpuPolicyName == null && state.profileActionInFlight == null) {
+            if (state.savingCpuPolicyName == null && state.savingGpuPolicyName == null && state.profileActionInFlight == null && !state.isApplyingTouchBoost) {
               refreshCurrentFrequencies()
             }
             delay(refreshIntervalMs)
@@ -131,8 +146,11 @@ class CpuViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun startEditingProfile(profileId: String?) {
+    isEditingProfile = true
+    // While the policies are still loading, refreshPolicies() does this once they are known.
+    if (uiState.value.cpuPolicies.isNotEmpty()) viewModelScope.launch { refreshTouchBoost() }
     if (profileId == null) {
-      mutableUiState.update { it.copy(cpuDrafts = emptyMap(), gpuDrafts = emptyMap(), errorMessage = null) }
+      mutableUiState.update { it.copy(cpuDrafts = emptyMap(), gpuDrafts = emptyMap(), touchBoostDraft = null, errorMessage = null) }
     } else {
       val profile = findProfile(profileId) ?: return
       val cpuDrafts = profile.policies.associate { policy ->
@@ -150,7 +168,14 @@ class CpuViewModel(application: Application) : AndroidViewModel(application) {
           defaultPowerLevel = policy.defaultPowerLevel,
         )
       }
-      mutableUiState.update { it.copy(cpuDrafts = cpuDrafts, gpuDrafts = gpuDrafts, errorMessage = null) }
+      mutableUiState.update {
+        it.copy(
+          cpuDrafts = cpuDrafts,
+          gpuDrafts = gpuDrafts,
+          touchBoostDraft = syncTouchBoostDraft(profile.touchBoost, it.touchBoostSupport),
+          errorMessage = null,
+        )
+      }
     }
   }
 
@@ -184,7 +209,7 @@ class CpuViewModel(application: Application) : AndroidViewModel(application) {
 
   fun promptApplyProfile(profileId: String) {
     if (findProfile(profileId) == null) return
-    if (uiState.value.cpuDrafts.isEmpty() && uiState.value.gpuDrafts.isEmpty()) {
+    if (!uiState.value.hasDrafts) {
       applyProfile(profileId)
       return
     }
@@ -294,6 +319,43 @@ class CpuViewModel(application: Application) : AndroidViewModel(application) {
   fun updateGpuDefaultPowerLevel(policyName: String, defaultPowerLevel: Int) =
     updateGpuDraft(policyName) { copy(defaultPowerLevel = defaultPowerLevel) }
 
+  fun selectTouchBoostPreset(preset: TouchBoostPreset) =
+    updateTouchBoostDraft { support ->
+      // Custom continues from whatever is shown, which is what someone fine-tuning a preset expects.
+      if (preset == TouchBoostPreset.CUSTOM) copy(preset = preset) else TouchBoostPatcher.configFor(preset, support.stock, support.policies)
+    }
+
+  fun updateTouchBoostFloor(policyName: String, minFreqKhz: Long) =
+    updateTouchBoostDraft { copy(preset = TouchBoostPreset.CUSTOM, clusterMinFreqKhz = clusterMinFreqKhz + (policyName to minFreqKhz)) }
+
+  fun updateTouchBoostSchedBoost(enabled: Boolean) = updateTouchBoostDraft { copy(preset = TouchBoostPreset.CUSTOM, schedBoostEnabled = enabled) }
+
+  /** Tries the selection right away, without saving or applying the rest of the profile. */
+  fun applyTouchBoost() {
+    val state = uiState.value
+    val support = state.touchBoostSupport as? TouchBoostSupportState.Supported ?: return
+    val config = state.touchBoostDraft ?: return
+    if (state.isApplyingTouchBoost) return
+
+    viewModelScope.launch {
+      mutableUiState.update { it.copy(isApplyingTouchBoost = true) }
+      val message =
+        try {
+          TouchBoostApi.apply(config, support.policies)
+          mutableUiState.update { if (it.touchBoostDraft == config) it.copy(touchBoostDraft = null) else it }
+          if (config.preset == TouchBoostPreset.STOCK) "Stock Touch Boost restored" else "${config.preset.label} Touch Boost applied"
+        } catch (cancellation: CancellationException) {
+          throw cancellation
+        } catch (throwable: Throwable) {
+          Log.e(tag, "applyTouchBoost() failed", throwable)
+          toErrorMessage(throwable)
+        }
+      refreshTouchBoost()
+      mutableUiState.update { it.copy(isApplyingTouchBoost = false) }
+      mutableSnackbarMessages.emit(message)
+    }
+  }
+
   fun savePolicy(policyName: String) {
     val policy = uiState.value.cpuPolicies.firstOrNull { it.name == policyName }
     if (policy == null) {
@@ -371,6 +433,7 @@ class CpuViewModel(application: Application) : AndroidViewModel(application) {
             isProfilesSheetVisible = false,
             cpuDrafts = emptyMap(),
             gpuDrafts = emptyMap(),
+            touchBoostDraft = null,
             errorMessage = null,
           )
         }
@@ -424,6 +487,34 @@ class CpuViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  private fun updateTouchBoostDraft(transform: TouchBoostConfig.(TouchBoostSupportState.Supported) -> TouchBoostConfig) {
+    mutableUiState.update { state ->
+      val support = state.touchBoostSupport as? TouchBoostSupportState.Supported ?: return@update state
+      val draft = (state.touchBoostDraft ?: support.activeConfig).transform(support)
+      state.copy(touchBoostDraft = draft.takeIf { it != support.activeConfig })
+    }
+  }
+
+  private suspend fun refreshTouchBoost() {
+    val support =
+      try {
+        TouchBoostApi.inspect(uiState.value.cpuPolicies)
+      } catch (cancellation: CancellationException) {
+        throw cancellation
+      } catch (throwable: Throwable) {
+        // The card simply stays hidden; the CPU section already explains missing root.
+        Log.w(tag, "refreshTouchBoost() failed", throwable)
+        TouchBoostSupportState.Unsupported(toErrorMessage(throwable))
+      }
+    mutableUiState.update { it.copy(touchBoostSupport = support, touchBoostDraft = syncTouchBoostDraft(it.touchBoostDraft, support)) }
+  }
+
+  /** A saved choice is resolved for this phone, and dropped when it is what's already in effect. */
+  private fun syncTouchBoostDraft(draft: TouchBoostConfig?, support: TouchBoostSupportState?): TouchBoostConfig? {
+    if (draft == null || support !is TouchBoostSupportState.Supported) return draft
+    return TouchBoostPatcher.normalize(draft, support.stock, support.policies).takeIf { it != support.activeConfig }
+  }
+
   private suspend fun refreshPolicies() {
     Log.d(tag, "refreshPolicies()")
     val cpuResult = runCatching { CpuPolicyApi.loadPolicies() }
@@ -447,6 +538,7 @@ class CpuViewModel(application: Application) : AndroidViewModel(application) {
         errorMessage = null,
       )
     }
+    if (isEditingProfile) refreshTouchBoost()
   }
 
   private suspend fun refreshCurrentFrequencies() {
@@ -501,6 +593,7 @@ class CpuViewModel(application: Application) : AndroidViewModel(application) {
         cpuDrafts = uiState.value.cpuDrafts,
         gpuPolicies = uiState.value.gpuPolicies,
         gpuDrafts = uiState.value.gpuDrafts,
+        touchBoost = uiState.value.touchBoostDraft ?: (uiState.value.touchBoostSupport as? TouchBoostSupportState.Supported)?.activeConfig,
       )
     }.onFailure { throwable ->
       val errorMessage = toErrorMessage(throwable)

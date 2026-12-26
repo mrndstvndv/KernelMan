@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
+import com.example.kernelman.cpu.CpuClusters
 import com.example.kernelman.profile.CpuProfileRepository
 import java.io.File
 import java.text.SimpleDateFormat
@@ -39,7 +40,8 @@ object BatteryReportExporter {
   private const val MAX_BRIEF_DETAILED_CYCLES = 7
   private const val MAX_BRIEF_SESSIONS = 40
   private const val MAX_BRIEF_SPIKES = 20
-  private const val LOW_STANDBY_SAMPLE_MS = 15 * 60_000L
+  private const val MAX_BRIEF_TOP_FREQUENCIES = 3
+  private const val MAX_BRIEF_OFFENDERS = 8
 
   private val json =
     Json {
@@ -79,7 +81,11 @@ object BatteryReportExporter {
       else -> null
     }
 
-  /** Assembles a bundle from already loaded records, keeping only what [scope] covers. */
+  /**
+   * Assembles a bundle from already loaded records, keeping only what [scope] covers. Battery health and trends are
+   * the exception: they use every cycle in [cycles] and session in [healthSessions]. Anything that names an app stays
+   * within the scope the user picked.
+   */
   fun buildBundle(
     scope: ExportScope,
     nowMs: Long,
@@ -91,6 +97,7 @@ object BatteryReportExporter {
     kernelWakelocks: List<KernelWakelockDelta> = emptyList(),
     heatSpikes: List<HeatSpike> = emptyList(),
     anomalies: List<BatteryAnomaly> = emptyList(),
+    healthSessions: List<PlugSession> = plugSessions,
   ): BatteryExportBundle {
     val selected = selectCycles(cycles, scope, nowMs)
     val ids = selected.mapTo(HashSet(), BatteryCycle::id)
@@ -120,6 +127,10 @@ object BatteryReportExporter {
       kernelWakelocks = kernelWakelocks.filter { it.cycleId in ids },
       heatSpikes = heatSpikes.filter { it.cycleId in ids && covers(it.cycleId, it.startedAtMs, it.endedAtMs ?: nowMs) },
       anomalies = anomalies.filter { it.cycleId in ids },
+      healthSummary = if (cycles.isEmpty()) null else BatteryInsightsCalculator.health(cycles, healthSessions, nowMs),
+      cycleTrends = BatteryInsightsCalculator.trends(cycles),
+      profileComparisons = BatteryInsightsCalculator.profiles(selected),
+      repeatOffenders = BatteryInsightsCalculator.repeatOffenders(anomalies.filter { it.cycleId in ids }),
     )
   }
 
@@ -163,6 +174,7 @@ object BatteryReportExporter {
       batteryWarm38Ms = cycle.batteryWarm38Ms,
       batteryWarm42Ms = cycle.batteryWarm42Ms,
       throttleEventCount = cycle.throttleEventCount,
+      cpuFreqResidency = cycle.cpuFreqResidency,
     )
 
   // endregion
@@ -198,7 +210,7 @@ object BatteryReportExporter {
       appendLine("| ID | Started | Battery % | On battery | Screen on | Screen off | %/hr on | %/hr standby | Deep sleep | Battery °C avg/peak | CPU °C avg/peak | Throttled | Profile |")
       appendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
       bundle.cycles.forEach { cycle ->
-        val lowStandbySample = cycle.screenOffMs in 1L until LOW_STANDBY_SAMPLE_MS
+        val lowStandbySample = cycle.screenOffMs in 1L until BatteryInsightsCalculator.LOW_STANDBY_SAMPLE_MS
         val standbySuffix = if (lowStandbySample) "*" else ""
         val row =
           listOf(
@@ -220,6 +232,9 @@ object BatteryReportExporter {
       }
       appendLine()
 
+      bundle.healthSummary?.let { appendHealth(it, bundle.cycleTrends) }
+      if (bundle.profileComparisons.size >= 2) appendProfileComparison(bundle.profileComparisons)
+
       appendLine("## Needs attention")
       appendLine()
       if (bundle.anomalies.isEmpty()) {
@@ -231,6 +246,9 @@ object BatteryReportExporter {
           if (target.isNotEmpty()) appendLine("  - Target: ${target.joinToString(" · ")}")
           if (anomaly.evidence.isNotEmpty()) appendLine("  - Evidence: `${anomaly.evidence}`")
         }
+      }
+      if (bundle.repeatOffenders.isNotEmpty()) {
+        appendLine("- Repeat offenders: ${bundle.repeatOffenders.take(MAX_BRIEF_OFFENDERS).joinToString { "${it.name} (${it.cycleCount} cycles, mostly ${it.topRule})" }}")
       }
       appendLine()
 
@@ -257,6 +275,8 @@ object BatteryReportExporter {
         )
       }
       appendLine()
+
+      appendCpuScaling(bundle)
 
       appendLine("## Top consumers")
       bundle.cycles.take(MAX_BRIEF_DETAILED_CYCLES).forEach { cycle ->
@@ -311,6 +331,125 @@ object BatteryReportExporter {
       appendLine()
       append("_${bundle.timelineSamples.size} timeline samples are available in the JSON export._")
     }
+  }
+
+  private fun StringBuilder.appendHealth(health: BatteryHealthSummary, trends: CycleTrends?) {
+    appendLine("## Health & projection")
+    appendLine()
+    val reported =
+      listOfNotNull(
+        health.reportedFullMah?.let { "$it mAh" + (health.designMah?.let { design -> " of $design mAh" } ?: "") },
+        health.reportedHealthPct?.let { "${number(it)}%" },
+        health.hardwareCycleCount?.let { "$it hardware cycles" },
+      )
+    if (reported.isNotEmpty()) appendLine("- Fuel gauge: ${reported.joinToString(" · ")}")
+    if (health.measuredFullMah != null) {
+      val pct = health.measuredHealthPct?.let { " · ${number(it)}%" }.orEmpty()
+      appendLine("- Measured from charge moved: ${health.measuredFullMah} mAh$pct (median of ${health.measurementCount})")
+    }
+    health.projection?.let { projection ->
+      val parts =
+        listOfNotNull(
+          projection.remainingCycles?.let { "~${number(it, 0)} full cycles" },
+          projection.estimatedMonths?.let { "~${number(it, 0)} months" },
+          projection.wearPctPer100Cycles?.let { "wear ${number(it, 2)}% per 100 cycles" },
+          projection.fullCyclesPerDay?.let { "${number(it, 2)} full cycles/day" },
+        )
+      appendLine("- To ${number(projection.targetHealthPct, 0)}% health: ${parts.joinToString(" · ")} (${projection.confidence}, ${number(projection.observedDays)} days observed)")
+    }
+    val care = health.care
+    appendLine("- Care: ${care.verdict}")
+    appendLine(
+      "- Per cycle ≥38°C ${BatteryFormat.duration(care.avgWarm38MsPerCycle)}, ≥42°C ${BatteryFormat.duration(care.avgWarm42MsPerCycle)}; " +
+        "charges peak at ${number(care.avgPeakChargingTempC)}°C and ${number(care.avgPeakChargePct, 0)}%; Bypass ${BatteryFormat.duration(care.totalBypassMs)} in total",
+    )
+    if (trends != null) {
+      appendLine()
+      appendLine("| Cycle averages | Cycles | On battery | Screen on | %/hr on | %/hr standby | Deep sleep | Battery °C |")
+      appendLine("|---|---|---|---|---|---|---|---|")
+      listOfNotNull("Recent" to trends.recent, trends.earlier?.let { "Earlier" to it }).forEach { (label, average) ->
+        val row =
+          listOf(
+            label,
+            average.cycleCount.toString(),
+            BatteryFormat.duration(average.avgOnBatteryMs),
+            BatteryFormat.duration(average.avgScreenOnMs),
+            number(average.activePctPerHour),
+            number(average.standbyPctPerHour),
+            average.deepSleepPct?.let { "${number(it, 0)}%" } ?: "–",
+            number(average.batteryTempC),
+          )
+        appendLine(row.joinToString(" | ", "| ", " |"))
+      }
+    }
+    appendLine()
+  }
+
+  private fun StringBuilder.appendProfileComparison(profiles: List<ProfileComparisonRow>) {
+    appendLine("## Profile comparison")
+    appendLine()
+    appendLine("| Profile | Cycles | %/hr on | %/hr standby | Battery °C | CPU °C | Throttled/cycle |")
+    appendLine("|---|---|---|---|---|---|---|")
+    profiles.forEach { profile ->
+      val row =
+        listOf(
+          cell(profile.profileName),
+          profile.cycleCount.toString(),
+          number(profile.activePctPerHour),
+          number(profile.standbyPctPerHour),
+          number(profile.batteryTempC),
+          number(profile.cpuTempC),
+          number(profile.avgThrottleCount),
+        )
+      appendLine(row.joinToString(" | ", "| ", " |"))
+    }
+    appendLine()
+  }
+
+  private fun StringBuilder.appendCpuScaling(bundle: BatteryExportBundle) {
+    val detailed = bundle.cycles.take(MAX_BRIEF_DETAILED_CYCLES)
+    val withResidency = detailed.filter { it.cpuFreqResidency.isNotEmpty() }
+    val screenOn = bundle.timelineSamples.filter(TelemetrySample::screenOn).groupBy(TelemetrySample::cycleId)
+    val displays = detailed.mapNotNull { cycle -> displaySummary(screenOn[cycle.id].orEmpty())?.let { "- #${cycle.id} with the screen on: $it" } }
+    if (withResidency.isEmpty() && displays.isEmpty()) return
+
+    appendLine("## CPU scaling & residency")
+    appendLine()
+    if (withResidency.isNotEmpty()) {
+      appendLine("Time per clock includes idle time. High band is the fastest quarter of a cluster's clocks; pinned is the share of screen-on readings with a minimum clock at least twice the lowest.")
+      appendLine()
+      appendLine("| Cycle | Cluster | Avg MHz | High band | Min pinned | Top clocks |")
+      appendLine("|---|---|---|---|---|---|")
+      withResidency.forEach { cycle ->
+        val labels = CpuClusters.labels(cycle.cpuFreqResidency.map(ClusterFreqResidency::policyName))
+        cycle.cpuFreqResidency.forEach { cluster ->
+          val row =
+            listOf(
+              "#${cycle.id}",
+              "${labels[cluster.policyName]} (${cell(cluster.policyName)})",
+              number(cluster.avgFreqMhz, 0),
+              "${number(cluster.highBandPct)}%",
+              cluster.minPinnedPct?.let { "${number(it, 0)}%" } ?: "–",
+              cluster.topFrequencies.take(MAX_BRIEF_TOP_FREQUENCIES).joinToString { "${number(it.freqKhz / 1_000.0, 0)} MHz ${number(it.pct, 0)}%" },
+            )
+          appendLine(row.joinToString(" | ", "| ", " |"))
+        }
+      }
+      appendLine()
+    }
+    displays.forEach(::appendLine)
+    if (displays.isNotEmpty()) appendLine()
+  }
+
+  private fun displaySummary(screenOn: List<TelemetrySample>): String? {
+    val brightness = screenOn.mapNotNull(TelemetrySample::screenBrightness)
+    val rates = screenOn.mapNotNull(TelemetrySample::refreshRateHz).groupingBy { it }.eachCount()
+    val boosts = screenOn.mapNotNull(TelemetrySample::powerHalMinBoost)
+    return listOfNotNull(
+      if (brightness.isEmpty()) null else "brightness avg ${number(brightness.average(), 0)} (max ${brightness.max()})",
+      if (rates.isEmpty()) null else "refresh ${rates.entries.sortedByDescending { it.value }.joinToString { "${number(it.key, 0)} Hz ×${it.value}" }}",
+      if (boosts.isEmpty()) null else "PowerHAL floor held in ${boosts.size} of ${screenOn.size} readings, last `${boosts.last()}`",
+    ).joinToString(" · ").ifEmpty { null }
   }
 
   private fun StringBuilder.appendPlugSessions(bundle: BatteryExportBundle, time: (Long) -> String) {
@@ -389,6 +528,7 @@ object BatteryReportExporter {
         kernelWakelocks = database.kernelWakelocks(selected),
         heatSpikes = database.heatSpikes(selected),
         anomalies = database.anomalies(selected),
+        healthSessions = database.allPlugSessions(),
       )
     }
 
