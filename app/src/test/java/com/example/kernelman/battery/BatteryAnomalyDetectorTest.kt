@@ -143,6 +143,23 @@ class BatteryAnomalyDetectorTest {
   }
 
   @Test
+  fun `flags sustained warm throttling like Poco F6 at 40C battery and 69C cpu`() {
+    val samples =
+      (0 until 10).map {
+        sample(it * 5, 80 - it, screenOn = true, batteryC = 40.5, cpuC = 69.5, throttling = true, foreground = "com.example.messenger")
+      }
+    val detail =
+      CycleDetail(
+        healthyCycle.copy(batteryWarm38Ms = 2 * HOUR),
+        samples = samples,
+        appUsage = listOf(app("Messenger", share = 25.0, fgCpuMs = HOUR)),
+      )
+    val anomaly = detect(detail).only(AnomalyRule.SUSTAINED_HEAT_THROTTLE)
+    assertEquals(AnomalySeverity.WARNING, anomaly.severity)
+    assertEquals("The battery ran warm (40.5°C) and slowed down during Messenger.", anomaly.plainSummary)
+  }
+
+  @Test
   fun `flags runaway standby drain within an otherwise calm cycle`() {
     fun standby(dropPct: Int) =
       CycleDetail(

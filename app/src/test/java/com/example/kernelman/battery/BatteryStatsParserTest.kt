@@ -211,6 +211,20 @@ class BatteryStatsParserTest {
     assertEquals(mapOf(10001 to 300.0, 10002 to 50.0), AppUsageCalculator.estimateMah(total, dischargedMah = 1_000.0))
   }
 
+  @Test
+  fun `kernelRows ignores zero-wakeup screen-on wakeup sources`() {
+    val total =
+      StatsSnapshot(
+        wakeupSources =
+          mapOf(
+            "a600000.ssusb" to CountedDuration(ms = 7_000_000L, count = 0),
+            "qcom_rx_wakelock" to CountedDuration(ms = 60_000L, count = 26),
+          ),
+      )
+    val rows = AppUsageCalculator.kernelRows(cycleId = 1L, total = total)
+    assertEquals(listOf("qcom_rx_wakelock"), rows.map(KernelWakelockDelta::name))
+  }
+
   private fun snapshot(
     realtimeMs: Long,
     cpuMs: Long,

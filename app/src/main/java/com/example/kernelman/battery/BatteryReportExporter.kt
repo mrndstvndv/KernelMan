@@ -39,6 +39,7 @@ object BatteryReportExporter {
   private const val MAX_BRIEF_DETAILED_CYCLES = 7
   private const val MAX_BRIEF_SESSIONS = 40
   private const val MAX_BRIEF_SPIKES = 20
+  private const val LOW_STANDBY_SAMPLE_MS = 15 * 60_000L
 
   private val json =
     Json {
@@ -181,7 +182,7 @@ object BatteryReportExporter {
       batteryHealth(device)?.let { appendLine("- Battery: $it") }
       device.activeProfileName?.let { appendLine("- KernelMan profile: $it") }
       appendLine("- Scope: ${bundle.exportScope.label} · exported ${time(bundle.exportedAtMs)} ${timeZone.id}")
-      appendLine("- Rates exclude charging and Bypass time. Per-app mAh are estimates. schemaVersion ${bundle.schemaVersion}")
+      appendLine("- Rates exclude charging and Bypass time; * marks standby with <15m screen-off. Per-app mAh are estimates. schemaVersion ${bundle.schemaVersion}")
       appendLine()
 
       if (bundle.cycles.isEmpty()) {
@@ -194,9 +195,11 @@ object BatteryReportExporter {
 
       appendLine("## Cycles")
       appendLine()
-      appendLine("| ID | Started | Battery % | On battery | Screen on | %/hr on | %/hr standby | Deep sleep | Battery °C avg/peak | CPU °C avg/peak | Throttled | Profile |")
-      appendLine("|---|---|---|---|---|---|---|---|---|---|---|---|")
+      appendLine("| ID | Started | Battery % | On battery | Screen on | Screen off | %/hr on | %/hr standby | Deep sleep | Battery °C avg/peak | CPU °C avg/peak | Throttled | Profile |")
+      appendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
       bundle.cycles.forEach { cycle ->
+        val lowStandbySample = cycle.screenOffMs in 1L until LOW_STANDBY_SAMPLE_MS
+        val standbySuffix = if (lowStandbySample) "*" else ""
         val row =
           listOf(
             "#${cycle.id}" + if (cycle.status == CycleStatus.ACTIVE) " (active)" else "",
@@ -204,9 +207,10 @@ object BatteryReportExporter {
             "${cycle.startPct.orDash()} → ${cycle.endPct.orDash()}",
             BatteryFormat.duration(cycle.onBatteryMs),
             BatteryFormat.duration(cycle.screenOnMs),
+            BatteryFormat.duration(cycle.screenOffMs),
             number(cycle.screenOnDrainPctPerHour),
-            number(cycle.screenOffDrainPctPerHour),
-            cycle.deepSleepPct?.let { "${number(it, 0)}%" } ?: "–",
+            cycle.screenOffDrainPctPerHour?.let { "${number(it)}$standbySuffix" } ?: "–",
+            cycle.deepSleepPct?.let { "${number(it, 0)}%$standbySuffix" } ?: "–",
             "${number(cycle.batteryTempAvgC)} / ${number(cycle.batteryTempPeakC)}",
             "${number(cycle.cpuTempAvgC)} / ${number(cycle.cpuTempPeakC)}",
             "${cycle.throttleEventCount}×",
@@ -270,7 +274,7 @@ object BatteryReportExporter {
             val topWakelock = app.topWakelocks.firstOrNull()?.let { " (${cell(it.name)})" }.orEmpty()
             val row =
               listOf(
-                cell(app.packageName ?: app.name),
+                cell(formatAppName(app)),
                 app.uid.toString(),
                 number(app.estimatedMah),
                 "${number(app.drainSharePct)}%",
@@ -350,6 +354,16 @@ object BatteryReportExporter {
   private fun number(value: Double?, digits: Int = 1): String = value?.let { BatteryFormat.decimal(it, digits) } ?: "–"
 
   private fun Int?.orDash(): String = this?.toString() ?: "–"
+
+  private fun formatAppName(app: AppPowerUsage): String {
+    val label = app.displayLabel?.trim()?.takeIf(String::isNotEmpty)
+    val pkg = app.packageName?.trim()?.takeIf(String::isNotEmpty)
+    return when {
+      label != null && pkg != null && !label.equals(pkg, ignoreCase = true) -> "$label ($pkg)"
+      pkg != null -> pkg
+      else -> app.name
+    }
+  }
 
   private fun cell(value: String): String = value.replace("|", "\\|").replace('\n', ' ')
 

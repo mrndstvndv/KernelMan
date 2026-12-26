@@ -29,6 +29,10 @@ object BatteryAnomalyDetector {
   private const val HOT_CHARGE_WARNING_C = 42.0
   private const val HOT_CHARGE_HIGH_C = 44.0
   private const val MIN_THROTTLED_CHECKPOINTS = 3
+  private const val MIN_WARM_THROTTLED_CHECKPOINTS = 5
+  private const val WARM_THROTTLE_BATTERY_C = 39.0
+  private const val WARM_THROTTLE_SKIN_C = 42.0
+  private const val WARM_THROTTLE_CPU_C = 68.0
 
   private const val STANDBY_DRAIN_WARNING = 3.5
   private const val STANDBY_DRAIN_HIGH = 6.0
@@ -270,20 +274,40 @@ object BatteryAnomalyDetector {
     }
 
     fun sustainedHeat(): List<BatteryAnomaly> {
-      val hot =
+      val warmThrottled =
         samples.filter {
           it.screenOn && !it.usbOnline && it.isThrottling &&
-            ((it.batteryTempC ?: 0.0) >= BatteryCycleEngine.ACTIVE_BATTERY_HEAT_C || (it.cpuTempC ?: 0.0) >= BatteryCycleEngine.ACTIVE_CPU_HEAT_C)
+            ((it.batteryTempC ?: 0.0) >= WARM_THROTTLE_BATTERY_C ||
+              (it.skinTempC ?: 0.0) >= WARM_THROTTLE_SKIN_C ||
+              (it.cpuTempC ?: 0.0) >= WARM_THROTTLE_CPU_C)
         }
-      if (hot.size < MIN_THROTTLED_CHECKPOINTS) return emptyList()
-      val cpuPeak = hot.mapNotNull(TelemetrySample::cpuTempC).maxOrNull()
-      val batteryPeak = hot.mapNotNull(TelemetrySample::batteryTempC).maxOrNull()
-      val foreground = hot.mapNotNull(TelemetrySample::foregroundPackage).groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+      val hot =
+        warmThrottled.filter {
+          (it.batteryTempC ?: 0.0) >= BatteryCycleEngine.ACTIVE_BATTERY_HEAT_C ||
+            (it.cpuTempC ?: 0.0) >= BatteryCycleEngine.ACTIVE_CPU_HEAT_C
+        }
+      if (hot.size < MIN_THROTTLED_CHECKPOINTS && warmThrottled.size < MIN_WARM_THROTTLED_CHECKPOINTS) return emptyList()
+      val cpuPeak = warmThrottled.mapNotNull(TelemetrySample::cpuTempC).maxOrNull()
+      val batteryPeak = warmThrottled.mapNotNull(TelemetrySample::batteryTempC).maxOrNull()
+      val skinPeak = warmThrottled.mapNotNull(TelemetrySample::skinTempC).maxOrNull()
+      val foreground =
+        warmThrottled.mapNotNull(TelemetrySample::foregroundPackage).groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
       val app = foreground?.let { pkg -> apps.firstOrNull { it.packageName == pkg } }
       val name = app?.name ?: foreground
-      val severe = (cpuPeak ?: 0.0) >= 85.0 || (batteryPeak ?: 0.0) >= 45.0 || hot.size >= 8
-      val cpuWasHot = cpuPeak != null && cpuPeak >= BatteryCycleEngine.ACTIVE_CPU_HEAT_C
-      val shown = if (cpuWasHot) "The processor ran hot (${BatteryFormat.temp(cpuPeak)})" else "The battery ran hot (${BatteryFormat.temp(batteryPeak ?: 0.0)})"
+      val severe = (cpuPeak ?: 0.0) >= 85.0 || (batteryPeak ?: 0.0) >= 45.0 || (skinPeak ?: 0.0) >= 46.0 || warmThrottled.size >= 8
+      val shown =
+        when {
+          cpuPeak != null && cpuPeak >= BatteryCycleEngine.ACTIVE_CPU_HEAT_C ->
+            "The processor ran hot (${BatteryFormat.temp(cpuPeak)})"
+          batteryPeak != null && batteryPeak >= BatteryCycleEngine.ACTIVE_BATTERY_HEAT_C ->
+            "The battery ran hot (${BatteryFormat.temp(batteryPeak)})"
+          batteryPeak != null && batteryPeak >= WARM_THROTTLE_BATTERY_C ->
+            "The battery ran warm (${BatteryFormat.temp(batteryPeak)})"
+          skinPeak != null && skinPeak >= WARM_THROTTLE_SKIN_C ->
+            "The phone ran warm (${BatteryFormat.temp(skinPeak)} board)"
+          else ->
+            "The processor ran warm (${BatteryFormat.temp(cpuPeak ?: 0.0)})"
+        }
       return listOf(
         anomaly(
           rule = AnomalyRule.SUSTAINED_HEAT_THROTTLE,
@@ -296,9 +320,11 @@ object BatteryAnomalyDetector {
           hint = "Lower the graphics settings or brightness, or take a short break to let the phone cool.",
           evidence =
             listOf(
-              "throttledCheckpoints" to hot.size,
+              "throttledCheckpoints" to warmThrottled.size,
               "peakCpuTempC" to cpuPeak,
               "peakBatteryTempC" to batteryPeak,
+              "peakSkinTempC" to skinPeak,
+              "batteryWarm38Ms" to cycle.batteryWarm38Ms,
               "foregroundPackage" to foreground,
             ),
         ),

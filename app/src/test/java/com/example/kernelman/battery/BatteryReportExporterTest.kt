@@ -182,10 +182,10 @@ class BatteryReportExporterTest {
       assertTrue("missing $it", brief.contains(it))
     }
     assertTrue(brief.contains("4500 mAh full · 5000 mAh design (90% health) · 719 hardware cycles"))
-    assertTrue(brief.contains("| #5 (active) | 2023-11-13 22:13 | 80 → 30 | 12h 0m | 4h 0m | 10.0 | 1.3 | 88% | 31.4 / 41.2 |"))
+    assertTrue(brief.contains("| #5 (active) | 2023-11-13 22:13 | 80 → 30 | 12h 0m | 4h 0m | 8h 0m | 10.0 | 1.3 | 88% | 31.4 / 41.2 |"))
     assertTrue(brief.contains("**HIGH BG_DRAIN**"))
     assertTrue(brief.contains("""{"backgroundSharePct":16.2}"""))
-    assertTrue(brief.contains("| com.example.chat | 10001 |"))
+    assertTrue(brief.contains("| Chat (com.example.chat) | 10001 |"))
     assertTrue(brief.contains("| Top-up |"))
     assertTrue(brief.contains("| Bypass |"))
     assertTrue(brief.contains("`qcom_rx_wakelock` 10m ×3"))
@@ -199,6 +199,14 @@ class BatteryReportExporterTest {
       val widths = table.trim().lines().map { line -> line.replace("\\|", "").count { it == '|' } }.toSet()
       assertEquals(table, 1, widths.size)
     }
+  }
+
+  @Test
+  fun `markdown marks low-sample standby when screen off is under 15 minutes`() {
+    val shortOff = cycles.last().copy(screenOffMs = 7 * 60_000L, deepSleepMs = 4 * 60_000L, screenOffDropPct = 0.25)
+    val b = BatteryReportExporter.buildBundle(ExportScope.CurrentCycle, now, device, cycles = listOf(shortOff))
+    val brief = BatteryReportExporter.toMarkdown(b, TimeZone.getTimeZone("UTC"))
+    assertTrue(brief.contains("| 7m | 10.0 | 2.1* | 57%* |"))
   }
 
   @Test

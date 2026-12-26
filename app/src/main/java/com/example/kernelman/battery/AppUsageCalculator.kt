@@ -114,7 +114,9 @@ object AppUsageCalculator {
     listOf(
       WakelockKind.KWL to total.kernelWakelocks,
       WakelockKind.WAKEUP_REASON to total.wakeupReasons,
-      WakelockKind.WAKEUP_SOURCE to total.wakeupSources,
+      // `/sys/class/wakeup/*/total_time_ms` ticks while the screen is on even if a driver never woke the device,
+      // so ignore wakeup sources with zero wakeup events during the cycle.
+      WakelockKind.WAKEUP_SOURCE to total.wakeupSources.filterValues { it.count > 0 },
     ).flatMap { (kind, entries) ->
       topDurations(entries, MAX_KERNEL_ROWS_PER_KIND).map {
         KernelWakelockDelta(cycleId = cycleId, kind = kind, name = it.name, durationMs = it.durationMs, count = it.count)
