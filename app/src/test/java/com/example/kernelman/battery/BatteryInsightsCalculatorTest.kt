@@ -218,6 +218,36 @@ class BatteryInsightsCalculatorTest {
   }
 
   @Test
+  fun `micro-cycles and brief replug gaps do not skew averages or charge peak care`() {
+    val realCycle = cycle(1L, daysAgo = 2.0, hours = 5.0, drop = 65.0).copy(screenOnMs = 4 * HOUR, screenOffMs = HOUR, activeProfileName = "daily")
+    val microCycle =
+      BatteryCycle(
+        id = 2L,
+        startedAtMs = now - 8 * HOUR,
+        endedAtMs = now - 8 * HOUR + 8_000L,
+        status = CycleStatus.COMPLETED,
+        screenOnMs = 8_000L,
+        dischargePctTotal = 0.0,
+        batteryWarm38Ms = 20_000L,
+        activeProfileName = "daily",
+      )
+    val charges =
+      listOf(
+        // 01:03–01:33: 11->36%, unplugged 8s, 01:34–02:16: 36->80%, plus an ongoing charge at 41%
+        plug(1L, 11, 36).copy(startedAtMs = now - 9 * HOUR, endedAtMs = now - 8 * HOUR - 30 * MINUTE),
+        plug(2L, 36, 80).copy(startedAtMs = now - 8 * HOUR - 30 * MINUTE + 8_000L, endedAtMs = now - 7 * HOUR - 45 * MINUTE),
+        plug(3L, 23, 41).copy(startedAtMs = now - 15 * MINUTE, endedAtMs = null),
+      )
+
+    assertNull("one real finished cycle plus an 8s micro-cycle is not a 2-cycle trend", BatteryInsightsCalculator.trends(listOf(realCycle, microCycle)))
+    assertEquals(1, BatteryInsightsCalculator.profiles(listOf(realCycle, microCycle)).single().cycleCount)
+
+    val care = BatteryInsightsCalculator.health(listOf(realCycle, microCycle), charges, now).care
+    assertEquals(80.0, care.avgPeakChargePct!!, 0.01)
+    assertTrue(care.verdict.contains("80%"))
+  }
+
+  @Test
   fun `an empty history yields empty insights`() {
     val insights = BatteryInsightsCalculator.compute(emptyList(), emptyList(), emptyList(), now)
     assertNull(insights.trends)

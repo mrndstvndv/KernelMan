@@ -34,7 +34,29 @@ object AppUsageCalculator {
       2000 to "ADB shell",
     )
 
+  private val systemAppPackages =
+    setOf(
+      "android",
+      "com.android.systemui",
+      "com.android.shell",
+      "com.android.phone",
+      "com.android.bluetooth",
+      "com.android.nfc",
+      "com.android.se",
+      "com.android.settings",
+      "com.android.keychain",
+      "com.android.networkstack",
+      "com.android.networkstack.inprocess",
+      "com.android.permissioncontroller",
+      "com.google.android.permissioncontroller",
+      "com.android.providers.media.module",
+      "com.google.android.providers.media.module",
+    )
+
   fun isSystemUid(uid: Int): Boolean = uid % BatteryStatsParser.PER_USER_RANGE < BatteryStatsParser.FIRST_APPLICATION_UID
+
+  fun isSystemApp(uid: Int, packageName: String?): Boolean =
+    isSystemUid(uid) || (packageName != null && packageName in systemAppPackages)
 
   fun systemUidLabel(uid: Int): String? = systemUidLabels[uid % BatteryStatsParser.PER_USER_RANGE]
 
@@ -59,7 +81,7 @@ object AppUsageCalculator {
           uid = uid,
           packageName = packageName,
           displayLabel = systemUidLabel(uid) ?: packageName?.let(labels::get) ?: packageName,
-          isSystem = isSystemUid(uid),
+          isSystem = isSystemApp(uid, packageName),
           estimatedMah = mah,
           drainSharePct = sharePct(mah, denominator),
           fgCpuMs = stats.cpuMs - bgCpuMs,

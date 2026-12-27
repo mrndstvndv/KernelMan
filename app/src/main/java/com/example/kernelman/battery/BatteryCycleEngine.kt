@@ -170,6 +170,10 @@ class BatteryCycleEngine(private val config: EngineConfig = EngineConfig()) {
     fun observe(input: CheckpointInput) {
       val sample = input.sample
       val cycle = state.activeCycle ?: return
+      val profileLocked =
+        cycle.activeProfileId != null &&
+          (cycle.onBatteryMs >= PROFILE_LOCK_MS || cycle.dischargePctTotal >= PROFILE_LOCK_DROP_PCT)
+      val updateProfile = input.activeProfileId != null && !profileLocked
       state =
         state.copy(
           activeCycle =
@@ -179,8 +183,8 @@ class BatteryCycleEngine(private val config: EngineConfig = EngineConfig()) {
               chargeFullUah = input.chargeFullUah ?: cycle.chargeFullUah,
               chargeFullDesignUah = input.chargeFullDesignUah ?: cycle.chargeFullDesignUah,
               hardwareCycleCount = input.hardwareCycleCount ?: cycle.hardwareCycleCount,
-              activeProfileId = input.activeProfileId ?: cycle.activeProfileId,
-              activeProfileName = if (input.activeProfileId != null) input.activeProfileName else cycle.activeProfileName,
+              activeProfileId = if (updateProfile) input.activeProfileId else cycle.activeProfileId,
+              activeProfileName = if (updateProfile) input.activeProfileName else cycle.activeProfileName,
               batteryTempPeakC = maxOfNullable(cycle.batteryTempPeakC, sample.batteryTempC),
               cpuTempPeakC = maxOfNullable(cycle.cpuTempPeakC, sample.cpuTempC),
               skinTempPeakC = maxOfNullable(cycle.skinTempPeakC, sample.skinTempC),
@@ -404,6 +408,8 @@ class BatteryCycleEngine(private val config: EngineConfig = EngineConfig()) {
     private const val MAX_CHARGE_COUNTER_DISAGREEMENT_PCT = 3.0
     private const val MIN_ESTIMATE_DROP_PCT = 2.0
     private const val MIN_ESTIMATE_WINDOW_MS = 20 * 60_000L
+    private const val PROFILE_LOCK_MS = 10 * 60_000L
+    private const val PROFILE_LOCK_DROP_PCT = 3.0
 
     fun isReboot(last: TelemetrySample, current: TelemetrySample): Boolean =
       if (last.bootCount != null && current.bootCount != null) {

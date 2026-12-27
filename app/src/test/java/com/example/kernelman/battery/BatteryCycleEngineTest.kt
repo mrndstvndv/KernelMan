@@ -438,6 +438,21 @@ class BatteryCycleEngineTest {
     assertEquals(500L, clock.drain(12_500L))
   }
 
+  @Test
+  fun `switching profiles late in a cycle does not overwrite the cycle profile`() {
+    val phone = Phone()
+    phone.record(pct = 80, screenOn = true, profileId = "builds", profileName = "builds")
+    phone.advance(minutes = 3)
+    phone.record(pct = 79, screenOn = true, profileId = "daily", profileName = "daily")
+    assertEquals("daily", phone.cycle.activeProfileName)
+
+    phone.advance(minutes = 30)
+    phone.record(pct = 70, screenOn = true, profileId = "daily", profileName = "daily")
+    phone.advance(minutes = 180)
+    phone.record(pct = 12, screenOn = true, profileId = "gaming", profileName = "gaming")
+    assertEquals("daily", phone.cycle.activeProfileName)
+  }
+
   // endregion
 
   private fun sample(pct: Int, usb: Boolean = false) =
@@ -484,6 +499,8 @@ class BatteryCycleEngineTest {
       charger: String? = null,
       chargeLimit: Int? = null,
       screenOnDeltaMs: Long? = null,
+      profileId: String? = null,
+      profileName: String? = null,
       topProcesses: List<TopProcess> = emptyList(),
       trigger: SampleTrigger = SampleTrigger.ON_DEMAND,
     ): CheckpointResult {
@@ -514,6 +531,8 @@ class BatteryCycleEngineTest {
               ),
             chargerType = charger,
             chargeFullUah = 5_000_000L,
+            activeProfileId = profileId,
+            activeProfileName = profileName,
             activeChargeLimitPct = chargeLimit,
             screenOnDeltaMs = screenOnDeltaMs,
           ),

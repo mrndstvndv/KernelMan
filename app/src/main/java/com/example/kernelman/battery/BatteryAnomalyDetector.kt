@@ -74,7 +74,7 @@ object BatteryAnomalyDetector {
     private val heatSpikes = detail.heatSpikes
     private val kernel = detail.kernelWakelocks
     private val apps = detail.appUsage.filter { it.processName.isEmpty() }
-    private val userApps = apps.filter { !it.isSystem }
+    private val userApps = apps.filter { !it.isSystem && !AppUsageCalculator.isSystemApp(it.uid, it.packageName) }
     private val screenOffHours = cycle.screenOffMs.toDouble() / HOUR_MS
 
     fun backgroundDrain(): List<BatteryAnomaly> {

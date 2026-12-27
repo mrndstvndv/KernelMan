@@ -129,6 +129,9 @@ object BatteryInsightsCalculator {
   private const val MAX_RECENT_CYCLES = 7
   private const val MIN_CYCLES_TO_COMPARE = 4
   private const val MIN_OFFENDING_CYCLES = 2
+  private const val MIN_SUBSTANTIAL_CYCLE_MS = 5 * 60_000L
+  private const val MIN_SUBSTANTIAL_DROP_PCT = 2.0
+  private const val CONTIGUOUS_CHARGE_GAP_MS = 5 * 60_000L
 
   fun compute(
     cycles: List<BatteryCycle>,
@@ -251,11 +254,12 @@ object BatteryInsightsCalculator {
   }
 
   private fun care(cycles: List<BatteryCycle>, plugSessions: List<PlugSession>, nowMs: Long): BatteryCareSummary {
+    val meaningfulCycles = cycles.filter(::isSubstantialCycle).ifEmpty { cycles }
     val charging = plugSessions.filter { it.kind != PlugKind.BYPASS }
-    val warmMs = averageOf(cycles) { it.batteryWarm38Ms.toDouble() }?.toLong() ?: 0L
-    val hotMs = averageOf(cycles) { it.batteryWarm42Ms.toDouble() }?.toLong() ?: 0L
+    val warmMs = averageOf(meaningfulCycles) { it.batteryWarm38Ms.toDouble() }?.toLong() ?: 0L
+    val hotMs = averageOf(meaningfulCycles) { it.batteryWarm42Ms.toDouble() }?.toLong() ?: 0L
     val chargingPeakC = averageOf(charging) { it.peakBatteryTempC }
-    val chargePct = averageOf(charging.filter { it.kind == PlugKind.CHARGE }) { it.endPct?.toDouble() }
+    val chargePct = completedChargePeaks(charging).takeIf { it.isNotEmpty() }?.average()
     val bypassMs = plugSessions.filter { it.kind == PlugKind.BYPASS }.sumOf { ((it.endedAtMs ?: nowMs) - it.startedAtMs).coerceAtLeast(0L) }
 
     val stress =
@@ -298,9 +302,12 @@ object BatteryInsightsCalculator {
 
   // region Comparisons
 
-  /** Finished cycles only: a cycle still in progress would drag every duration down. */
+  /** Finished cycles only: a cycle still in progress (or an 8-second unplug blip) would drag every duration down. */
   fun trends(cycles: List<BatteryCycle>): CycleTrends? {
-    val finished = cycles.filter { it.status == CycleStatus.COMPLETED }.sortedByDescending(BatteryCycle::startedAtMs)
+    val finished =
+      cycles
+        .filter { it.status == CycleStatus.COMPLETED && isSubstantialCycle(it) }
+        .sortedByDescending(BatteryCycle::startedAtMs)
     if (finished.size < 2) return null
     if (finished.size < MIN_CYCLES_TO_COMPARE) return CycleTrends(recent = averages(finished))
     val recentCount = minOf(MAX_RECENT_CYCLES, finished.size / 2)
@@ -322,7 +329,7 @@ object BatteryInsightsCalculator {
 
   fun profiles(cycles: List<BatteryCycle>): List<ProfileComparisonRow> =
     cycles
-      .filter { !it.activeProfileName.isNullOrBlank() }
+      .filter { !it.activeProfileName.isNullOrBlank() && isSubstantialCycle(it) }
       .groupBy { it.activeProfileName.orEmpty() }
       .map { (name, used) ->
         ProfileComparisonRow(
@@ -364,6 +371,43 @@ object BatteryInsightsCalculator {
 
   private fun rate(cycles: List<BatteryCycle>, dropPct: (BatteryCycle) -> Double, durationMs: (BatteryCycle) -> Long): Double? =
     if (cycles.isEmpty()) null else cycles.sumOf(dropPct) * HOUR_MS / cycles.sumOf(durationMs)
+
+  private fun isSubstantialCycle(cycle: BatteryCycle): Boolean {
+    val durationMs =
+      if (cycle.onBatteryMs > 0L) {
+        cycle.onBatteryMs
+      } else {
+        ((cycle.endedAtMs ?: return true) - cycle.startedAtMs).coerceAtLeast(0L)
+      }
+    return durationMs >= MIN_SUBSTANTIAL_CYCLE_MS && cycle.dischargePctTotal >= MIN_SUBSTANTIAL_DROP_PCT
+  }
+
+  /**
+   * Peak percentages of finished charges, coalescing sessions separated by a brief unplug (e.g. an 8s cable replug)
+   * so an intermediate level doesn't pull the user's actual stopping habit down, and ignoring still-ongoing charges.
+   */
+  private fun completedChargePeaks(charging: List<PlugSession>): List<Double> {
+    val finished =
+      charging
+        .filter { it.kind == PlugKind.CHARGE && it.endedAtMs != null && it.endPct != null }
+        .sortedBy(PlugSession::startedAtMs)
+    if (finished.isEmpty()) return emptyList()
+    val peaks = mutableListOf<Double>()
+    var groupEndMs = finished.first().endedAtMs!!
+    var groupPeak = finished.first().endPct!!.toDouble()
+    for (session in finished.drop(1)) {
+      if (session.startedAtMs - groupEndMs <= CONTIGUOUS_CHARGE_GAP_MS) {
+        groupEndMs = maxOf(groupEndMs, session.endedAtMs!!)
+        groupPeak = maxOf(groupPeak, session.endPct!!.toDouble())
+      } else {
+        peaks += groupPeak
+        groupEndMs = session.endedAtMs!!
+        groupPeak = session.endPct!!.toDouble()
+      }
+    }
+    peaks += groupPeak
+    return peaks
+  }
 
   private fun <T> averageOf(items: List<T>, value: (T) -> Double?): Double? = items.mapNotNull(value).takeIf { it.isNotEmpty() }?.average()
 

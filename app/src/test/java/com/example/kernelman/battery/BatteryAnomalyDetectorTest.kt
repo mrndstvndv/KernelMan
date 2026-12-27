@@ -241,6 +241,22 @@ class BatteryAnomalyDetectorTest {
   private val residency = listOf(ClusterFreqResidency("policy0", totalMs = HOUR, lowestFreqKhz = 364_800L, avgFreqMhz = 900.0, highBandPct = 31.0))
 
   @Test
+  fun `systemui with an app uid is never flagged for background drain`() {
+    val systemUi =
+      AppPowerUsage(
+        cycleId = 1L,
+        uid = 10_260,
+        packageName = "com.android.systemui",
+        displayLabel = "System UI",
+        isSystem = false, // even if an older DB row lacked isSystem=true
+        drainSharePct = 5.3,
+        fgCpuMs = 0L,
+        bgCpuMs = 43 * MINUTE,
+      )
+    assertTrue(detect(usage(systemUi)).isEmpty())
+  }
+
+  @Test
   fun `most serious flags come first`() {
     val anomalies =
       detect(
