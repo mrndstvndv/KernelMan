@@ -188,13 +188,7 @@ object ThermalClassifier {
 
     val batterySensors = activeSensors.filter { it.category == ThermalCategory.BATTERY }
     val batterySelected =
-      batterySensors.firstOrNull {
-        it.source == ThermalSource.POWER_SUPPLY && it.name.equals("battery", ignoreCase = true)
-      }
-        ?: batterySensors.firstOrNull {
-          it.source == ThermalSource.THERMAL_ZONE &&
-            (it.name.equals("battery", ignoreCase = true) || it.name.equals("batt_therm", ignoreCase = true))
-        }
+      selectPreferredBatterySensor(batterySensors)
         ?: batterySensors.maxByOrNull { it.celsius!! }
     val batteryItem =
       batterySelected?.let { sensor ->
@@ -207,13 +201,7 @@ object ThermalClassifier {
 
     val skinSensors = activeSensors.filter { it.category == ThermalCategory.SKIN_BOARD }
     val skinSelected =
-      skinPreferenceOrder
-        .asSequence()
-        .mapNotNull { preferredToken ->
-          skinSensors.firstOrNull { it.name.equals(preferredToken, ignoreCase = true) }
-            ?: skinSensors.firstOrNull { it.name.contains(preferredToken, ignoreCase = true) }
-        }
-        .firstOrNull()
+      selectPreferredSkinSensor(skinSensors)
         ?: skinSensors.maxByOrNull { it.celsius!! }
     val skinItem =
       skinSelected?.let { sensor ->
@@ -231,6 +219,24 @@ object ThermalClassifier {
       skinBoard = skinItem,
     )
   }
+
+  internal fun selectPreferredBatterySensor(batterySensors: List<ThermalSensor>): ThermalSensor? =
+    batterySensors.firstOrNull {
+      it.source == ThermalSource.POWER_SUPPLY && it.name.equals("battery", ignoreCase = true)
+    }
+      ?: batterySensors.firstOrNull {
+        it.source == ThermalSource.THERMAL_ZONE &&
+          (it.name.equals("battery", ignoreCase = true) || it.name.equals("batt_therm", ignoreCase = true))
+      }
+
+  internal fun selectPreferredSkinSensor(skinSensors: List<ThermalSensor>): ThermalSensor? =
+    skinPreferenceOrder
+      .asSequence()
+      .mapNotNull { preferredToken ->
+        skinSensors.firstOrNull { it.name.equals(preferredToken, ignoreCase = true) }
+          ?: skinSensors.firstOrNull { it.name.contains(preferredToken, ignoreCase = true) }
+      }
+      .firstOrNull()
 
   fun activeThrottlingDevices(coolingDevices: List<CoolingState>): List<CoolingState> =
     coolingDevices.filter(CoolingState::isActivelyThrottling)

@@ -6,6 +6,7 @@ import com.example.kernelman.cpu.CpuException
 import com.example.kernelman.cpu.RootShell
 import com.example.kernelman.cpu.ShellResult
 import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -102,18 +103,376 @@ object ThermalApi {
   """.trimIndent()
 
   suspend fun readSnapshot(): ThermalSnapshot =
-    withContext(Dispatchers.Default) {
-      try {
-        val result = runRoot(batchedTelemetryCommand)
+    try {
+      val result = withContext(Dispatchers.IO) { runRoot(batchedTelemetryCommand) }
+      ensureSuccess(result)
+      withContext(Dispatchers.Default) { parseSnapshot(result.stdout) }
+    } catch (cancellation: CancellationException) {
+      throw cancellation
+    } catch (exception: ThermalException) {
+      logError("readSnapshot() failed error=${exception.error.summary}", exception)
+      throw exception
+    } catch (throwable: Throwable) {
+      logError("readSnapshot() failed", throwable)
+      throw ThermalException(ThermalError.Unknown(throwable), throwable)
+    }
+
+  suspend fun readOverlaySnapshot(
+    selectedItems: Collection<OverlayMetricItem>,
+    cachedPaths: OverlaySysfsPaths? = null,
+  ): OverlaySnapshotResult = readOverlaySnapshot(selectedItems, cachedPaths, ::runRoot)
+
+  internal suspend fun readOverlaySnapshot(
+    selectedItems: Collection<OverlayMetricItem>,
+    cachedPaths: OverlaySysfsPaths?,
+    runner: suspend (String) -> ShellResult,
+  ): OverlaySnapshotResult =
+    try {
+      val items = selectedItems.toSet()
+      if (cachedPaths == null && requiresOverlayDiscovery(items)) {
+        discoverOverlaySnapshot(items, runner)
+      } else {
+        val command = buildOverlayTargetedCommand(items, cachedPaths)
+        val result = withContext(Dispatchers.IO) { runner(command) }
         ensureSuccess(result)
-        parseSnapshot(result.stdout)
-      } catch (exception: ThermalException) {
-        Log.e(tag, "readSnapshot() failed error=${exception.error.summary}", exception)
-        throw exception
-      } catch (throwable: Throwable) {
-        Log.e(tag, "readSnapshot() failed", throwable)
-        throw ThermalException(ThermalError.Unknown(throwable), throwable)
+        if (cachedPaths != null && hasMissingCachedPath(result.stdout)) {
+          logDebug("Cached overlay sysfs path missing; re-running discovery")
+          discoverOverlaySnapshot(items, runner)
+        } else {
+          OverlaySnapshotResult(
+            snapshot = parseSnapshot(result.stdout),
+            paths = cachedPaths,
+          )
+        }
       }
+    } catch (cancellation: CancellationException) {
+      throw cancellation
+    } catch (exception: ThermalException) {
+      logError("readOverlaySnapshot() failed error=${exception.error.summary}", exception)
+      throw exception
+    } catch (throwable: Throwable) {
+      logError("readOverlaySnapshot() failed", throwable)
+      throw ThermalException(ThermalError.Unknown(throwable), throwable)
+    }
+
+  private suspend fun discoverOverlaySnapshot(
+    items: Set<OverlayMetricItem>,
+    runner: suspend (String) -> ShellResult,
+  ): OverlaySnapshotResult {
+    val command = buildOverlayDiscoveryCommand(items)
+    val result = withContext(Dispatchers.IO) { runner(command) }
+    ensureSuccess(result)
+    return withContext(Dispatchers.Default) {
+      val snapshot = parseSnapshot(result.stdout)
+      val paths = resolveOverlayPaths(snapshot, result.stdout)
+      OverlaySnapshotResult(snapshot = snapshot, paths = paths)
+    }
+  }
+
+  internal fun requiresOverlayDiscovery(selectedItems: Collection<OverlayMetricItem>): Boolean =
+    selectedItems.any { item ->
+      item == OverlayMetricItem.CPU_TEMP ||
+        item == OverlayMetricItem.GPU_TEMP ||
+        item == OverlayMetricItem.BATTERY_TEMP ||
+        item == OverlayMetricItem.BOARD_TEMP ||
+        item == OverlayMetricItem.GPU_LOAD ||
+        item == OverlayMetricItem.GPU_CLOCK
+    }
+
+  internal fun hasMissingCachedPath(raw: String): Boolean =
+    raw.lineSequence().any { it.trimStart().startsWith("MISS|") }
+
+  internal fun buildOverlayDiscoveryCommand(selectedItems: Collection<OverlayMetricItem>): String =
+    buildString {
+      val items = selectedItems.toSet()
+      appendCpuLoadBlock(items)
+      appendRamUsageBlock(items)
+      appendLine(
+        """
+        if [ -d /sys/class/kgsl/kgsl-3d0 ]; then
+          gcur=""; gbusy=""; hc=0; hb=0
+          read -r gcur < /sys/class/kgsl/kgsl-3d0/clock_mhz 2>/dev/null
+          read -r gbusy < /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null
+          [ -n "${'$'}gcur" ] && hc=1
+          [ -n "${'$'}gbusy" ] && hb=1
+          echo "GPUPATH|kgsl|${'$'}hc|${'$'}hb"
+          echo "GPU|kgsl|${'$'}gcur||${'$'}gbusy"
+        else
+          found_gpu=0
+          for g in /sys/class/devfreq/*gpu* /sys/class/devfreq/*mali*; do
+            [ -d "${'$'}g" ] || continue
+            found_gpu=1
+            gcur=""; hc=0
+            read -r gcur < "${'$'}g/cur_freq" 2>/dev/null
+            [ -n "${'$'}gcur" ] && hc=1
+            echo "GPUPATH|devfreq|${'$'}g|${'$'}hc"
+            echo "GPU|devfreq|${'$'}gcur||"
+            break
+          done
+          [ "${'$'}found_gpu" -eq 0 ] && echo "GPUPATH|none"
+        fi
+        """.trimIndent(),
+      )
+      appendBatteryBlock(items, includePrimaryTemp = false)
+      appendLine(
+        """
+        for tz in /sys/class/thermal/thermal_zone*; do
+          [ -d "${'$'}tz" ] || continue
+          t=""; v=""
+          read -r t < "${'$'}tz/type" 2>/dev/null
+          read -r v < "${'$'}tz/temp" 2>/dev/null
+          [ -n "${'$'}t" ] && [ -n "${'$'}v" ] && echo "TZ|${'$'}{tz##*/}|${'$'}t|${'$'}v"
+        done
+
+        for ps in /sys/class/power_supply/*; do
+          [ -f "${'$'}ps/temp" ] || continue
+          v=""
+          read -r v < "${'$'}ps/temp" 2>/dev/null
+          [ -n "${'$'}v" ] && echo "PS|${'$'}{ps##*/}|${'$'}v"
+        done
+        """.trimIndent(),
+      )
+      append("true")
+    }
+
+  internal fun buildOverlayTargetedCommand(
+    selectedItems: Collection<OverlayMetricItem>,
+    cachedPaths: OverlaySysfsPaths?,
+  ): String =
+    buildString {
+      val items = selectedItems.toSet()
+      appendCpuLoadBlock(items)
+      appendRamUsageBlock(items)
+
+      when (val gpuPath = cachedPaths?.gpuPath) {
+        is OverlayGpuPath.Kgsl -> {
+          val readClock = OverlayMetricItem.GPU_CLOCK in items && gpuPath.hasClockMhz
+          val readBusy = OverlayMetricItem.GPU_LOAD in items && gpuPath.hasBusyPercent
+          if (readClock || readBusy) {
+            appendLine("gcur=\"\"; gbusy=\"\"")
+            if (readClock) {
+              appendLine("read -r gcur < /sys/class/kgsl/kgsl-3d0/clock_mhz 2>/dev/null")
+              appendLine("[ -z \"\$gcur\" ] && echo 'MISS|gpu_clock'")
+            }
+            if (readBusy) {
+              appendLine("read -r gbusy < /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null")
+              appendLine("[ -z \"\$gbusy\" ] && echo 'MISS|gpu_busy'")
+            }
+            appendLine("echo \"GPU|kgsl|\$gcur||\$gbusy\"")
+          }
+        }
+        is OverlayGpuPath.Devfreq -> {
+          if (OverlayMetricItem.GPU_CLOCK in items && gpuPath.hasCurFreq) {
+            appendLine("gcur=\"\"")
+            appendLine("read -r gcur < ${quote("${gpuPath.dirPath}/cur_freq")} 2>/dev/null")
+            appendLine("if [ -n \"\$gcur\" ]; then")
+            appendLine("  echo \"GPU|devfreq|\$gcur||\"")
+            appendLine("else")
+            appendLine("  echo 'MISS|gpu_clock'")
+            appendLine("fi")
+          }
+        }
+        OverlayGpuPath.None, null -> Unit
+      }
+
+      val hasBatBlock =
+        OverlayMetricItem.BATTERY_PERCENT in items ||
+          OverlayMetricItem.BATTERY_WATTS in items ||
+          OverlayMetricItem.BYPASS_STATUS in items
+      val wantBatTemp = OverlayMetricItem.BATTERY_TEMP in items
+      val batSensors = if (wantBatTemp) cachedPaths?.batterySensors.orEmpty() else emptyList()
+      val dedupPrimaryBatTemp = hasBatBlock && batSensors.any { it.id == "power_supply/battery" }
+
+      if (hasBatBlock) {
+        appendBatteryBlock(items, includePrimaryTemp = dedupPrimaryBatTemp)
+      }
+
+      val sensorsToRead =
+        buildList {
+          if (OverlayMetricItem.CPU_TEMP in items) addAll(cachedPaths?.cpuSensors.orEmpty())
+          if (OverlayMetricItem.GPU_TEMP in items) addAll(cachedPaths?.gpuSensors.orEmpty())
+          if (OverlayMetricItem.BOARD_TEMP in items) addAll(cachedPaths?.skinBoardSensors.orEmpty())
+          if (wantBatTemp) {
+            addAll(batSensors.filterNot { dedupPrimaryBatTemp && it.id == "power_supply/battery" })
+          }
+        }.distinctBy { it.id }
+
+      sensorsToRead.forEach { sensor ->
+        val prefix =
+          if (sensor.source == ThermalSource.POWER_SUPPLY) {
+            "PS|${sensor.name}|"
+          } else {
+            "TZ|${sensor.id}|${sensor.name}|"
+          }
+        appendLine("v=\"\"")
+        appendLine("read -r v < ${quote(sensor.tempPath)} 2>/dev/null")
+        appendLine("if [ -n \"\$v\" ]; then")
+        appendLine("  echo ${quote(prefix)}\"\$v\"")
+        appendLine("else")
+        appendLine("  echo ${quote("MISS|${sensor.id}")}")
+        appendLine("fi")
+      }
+
+      append("true")
+    }
+
+  internal fun resolveOverlayPaths(
+    snapshot: ThermalSnapshot,
+    raw: String,
+  ): OverlaySysfsPaths {
+    val activeSensors = snapshot.sensors.filter { !it.isPseudoSensor && !it.isInactive && it.celsius != null }
+    val cpuSensors = activeSensors.filter { it.category == ThermalCategory.CPU }.mapNotNull(::toOverlaySensorPath)
+    val gpuSensors = activeSensors.filter { it.category == ThermalCategory.GPU }.mapNotNull(::toOverlaySensorPath)
+
+    val batteryActive = activeSensors.filter { it.category == ThermalCategory.BATTERY }
+    val preferredBattery = ThermalClassifier.selectPreferredBatterySensor(batteryActive)?.let(::toOverlaySensorPath)
+    val batterySensors = preferredBattery?.let(::listOf) ?: batteryActive.mapNotNull(::toOverlaySensorPath)
+
+    val skinActive = activeSensors.filter { it.category == ThermalCategory.SKIN_BOARD }
+    val preferredSkin = ThermalClassifier.selectPreferredSkinSensor(skinActive)?.let(::toOverlaySensorPath)
+    val skinBoardSensors = preferredSkin?.let(::listOf) ?: skinActive.mapNotNull(::toOverlaySensorPath)
+
+    return OverlaySysfsPaths(
+      cpuSensors = cpuSensors,
+      gpuSensors = gpuSensors,
+      batterySensors = batterySensors,
+      skinBoardSensors = skinBoardSensors,
+      gpuPath = parseOverlayGpuPath(raw),
+    )
+  }
+
+  private fun StringBuilder.appendCpuLoadBlock(items: Set<OverlayMetricItem>) {
+    if (OverlayMetricItem.CPU_LOAD !in items) return
+    appendLine(
+      """
+      line=""
+      read -r line < /proc/stat 2>/dev/null
+      case "${'$'}line" in
+        cpu*) echo "STAT|${'$'}line" ;;
+      esac
+      """.trimIndent(),
+    )
+  }
+
+  private fun StringBuilder.appendRamUsageBlock(items: Set<OverlayMetricItem>) {
+    if (OverlayMetricItem.RAM_USAGE !in items) return
+    appendLine(
+      """
+      mtot=""; mavail=""
+      while read -r k v _; do
+        case "${'$'}k" in
+          MemTotal:) mtot="${'$'}v" ;;
+          MemAvailable:) mavail="${'$'}v" ;;
+        esac
+        [ -n "${'$'}mtot" ] && [ -n "${'$'}mavail" ] && break
+      done < /proc/meminfo
+      [ -n "${'$'}mtot" ] && echo "MEM|MemTotal|${'$'}mtot"
+      [ -n "${'$'}mavail" ] && echo "MEM|MemAvailable|${'$'}mavail"
+      """.trimIndent(),
+    )
+  }
+
+  private fun StringBuilder.appendBatteryBlock(
+    items: Set<OverlayMetricItem>,
+    includePrimaryTemp: Boolean,
+  ) {
+    val wantPercent = OverlayMetricItem.BATTERY_PERCENT in items
+    val wantWatts = OverlayMetricItem.BATTERY_WATTS in items
+    val wantBypass = OverlayMetricItem.BYPASS_STATUS in items
+    if (!wantPercent && !wantWatts && !wantBypass) return
+
+    appendLine("if [ -d /sys/class/power_supply/battery ]; then")
+    appendLine("  bcap=\"\"; bstat=\"\"; bvolt=\"\"; bcurr=\"\"; btemp=\"\"; bfcc=\"\"; uon=\"\"")
+    if (wantPercent) {
+      appendLine("  read -r bcap < /sys/class/power_supply/battery/capacity 2>/dev/null")
+    }
+    if (wantWatts) {
+      appendLine("  read -r bstat < /sys/class/power_supply/battery/status 2>/dev/null")
+      appendLine("  read -r bvolt < /sys/class/power_supply/battery/voltage_now 2>/dev/null")
+    }
+    if (wantWatts || wantBypass) {
+      appendLine("  read -r bcurr < /sys/class/power_supply/battery/current_now 2>/dev/null")
+    }
+    if (includePrimaryTemp) {
+      appendLine("  read -r btemp < /sys/class/power_supply/battery/temp 2>/dev/null")
+      appendLine("  if [ -n \"\$btemp\" ]; then")
+      appendLine("    echo \"PS|battery|\$btemp\"")
+      appendLine("  else")
+      appendLine("    echo 'MISS|power_supply/battery'")
+      appendLine("  fi")
+    }
+    if (wantBypass) {
+      appendLine("  read -r bfcc < /sys/class/power_supply/battery/constant_charge_current 2>/dev/null")
+      appendLine("  read -r uon < /sys/class/power_supply/usb/online 2>/dev/null")
+    }
+    appendLine("  echo \"BAT|\$bcap|\$bstat|\$bvolt|\$bcurr|\$btemp|\$bfcc|\$uon\"")
+    if (includePrimaryTemp) {
+      appendLine("else")
+      appendLine("  echo 'MISS|power_supply/battery'")
+    }
+    appendLine("fi")
+  }
+
+  private fun parseOverlayGpuPath(raw: String): OverlayGpuPath {
+    val line =
+      raw.lineSequence()
+        .map(String::trim)
+        .firstOrNull { it.startsWith("GPUPATH|") }
+        ?: return OverlayGpuPath.None
+    val parts = line.split('|')
+    return when (parts.getOrNull(1)?.trim()) {
+      "kgsl" -> {
+        if (parts.size >= 4) {
+          OverlayGpuPath.Kgsl(
+            hasClockMhz = parts[2].trim() == "1",
+            hasBusyPercent = parts[3].trim() == "1",
+          )
+        } else {
+          OverlayGpuPath.None
+        }
+      }
+      "devfreq" -> {
+        val dir = parts.getOrNull(2)?.trim().orEmpty()
+        if (parts.size >= 4 && dir.startsWith("/sys/class/devfreq/") && !dir.contains("..")) {
+          OverlayGpuPath.Devfreq(
+            dirPath = dir,
+            hasCurFreq = parts[3].trim() == "1",
+          )
+        } else {
+          OverlayGpuPath.None
+        }
+      }
+      else -> OverlayGpuPath.None
+    }
+  }
+
+  private fun toOverlaySensorPath(sensor: ThermalSensor): OverlaySensorPath? =
+    when (sensor.source) {
+      ThermalSource.THERMAL_ZONE ->
+        if (sensor.id.startsWith("thermal_zone") && '/' !in sensor.id) {
+          OverlaySensorPath(
+            id = sensor.id,
+            name = sensor.name,
+            source = sensor.source,
+            tempPath = "/sys/class/thermal/${sensor.id}/temp",
+          )
+        } else {
+          null
+        }
+      ThermalSource.POWER_SUPPLY -> {
+        val supply = sensor.id.removePrefix("power_supply/")
+        if (sensor.id.startsWith("power_supply/") && supply.isNotEmpty() && '/' !in supply) {
+          OverlaySensorPath(
+            id = sensor.id,
+            name = sensor.name,
+            source = sensor.source,
+            tempPath = "/sys/class/power_supply/$supply/temp",
+          )
+        } else {
+          null
+        }
+      }
+      ThermalSource.HWMON -> null
     }
 
   internal fun parseSnapshot(
@@ -392,5 +751,15 @@ object ThermalApi {
         ),
       )
     }
+  }
+
+  private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+
+  private fun logDebug(message: String) {
+    runCatching { Log.d(tag, message) }
+  }
+
+  private fun logError(message: String, throwable: Throwable) {
+    runCatching { Log.e(tag, message, throwable) }
   }
 }

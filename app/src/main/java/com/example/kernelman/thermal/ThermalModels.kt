@@ -132,6 +132,40 @@ data class ThermalSnapshot(
   val timestampMs: Long = 0L,
 )
 
+data class OverlaySensorPath(
+  val id: String,
+  val name: String,
+  val source: ThermalSource,
+  val tempPath: String,
+)
+
+sealed interface OverlayGpuPath {
+  data class Kgsl(
+    val hasClockMhz: Boolean = true,
+    val hasBusyPercent: Boolean = true,
+  ) : OverlayGpuPath
+
+  data class Devfreq(
+    val dirPath: String,
+    val hasCurFreq: Boolean = true,
+  ) : OverlayGpuPath
+
+  data object None : OverlayGpuPath
+}
+
+data class OverlaySysfsPaths(
+  val cpuSensors: List<OverlaySensorPath> = emptyList(),
+  val gpuSensors: List<OverlaySensorPath> = emptyList(),
+  val batterySensors: List<OverlaySensorPath> = emptyList(),
+  val skinBoardSensors: List<OverlaySensorPath> = emptyList(),
+  val gpuPath: OverlayGpuPath = OverlayGpuPath.None,
+)
+
+data class OverlaySnapshotResult(
+  val snapshot: ThermalSnapshot,
+  val paths: OverlaySysfsPaths?,
+)
+
 sealed interface ThermalError {
   val summary: String
 
