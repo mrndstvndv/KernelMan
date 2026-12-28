@@ -238,9 +238,17 @@ object DoctorTelemetryApi {
       appendLine("echo ${quote(SECTION_LOGCAT_RECENT)}")
       appendLine("logcat -d -t 500 -v threadtime 2>/dev/null || true")
       appendLine("echo ${quote(SECTION_SENSORS)}")
-      appendLine("dumpsys sensorservice 2>/dev/null || true")
+      appendLine("sensor_dump=\"\$(dumpsys sensorservice 2>/dev/null)\"")
+      appendLine("printf '%s\\n' \"\$sensor_dump\"")
       appendLine("echo ${quote(SECTION_PIDS)}")
       appendLine(buildProcessMapCommand())
+      appendLine("for cid in \$(printf '%s\\n' \"\$sensor_dump\" | grep -oE 'client_pid_[0-9]+' 2>/dev/null | sed 's/client_pid_//' | sort -u); do")
+      appendLine("  cmd=\"\$(tr '\\0' ' ' < \"/proc/\$cid/cmdline\" 2>/dev/null)\"")
+      appendLine("  if [ -z \"\$cmd\" ] && [ -r \"/proc/\$cid/comm\" ]; then")
+      appendLine("    read -r cmd < \"/proc/\$cid/comm\" 2>/dev/null || true")
+      appendLine("  fi")
+      appendLine("  [ -n \"\$cmd\" ] && echo \"SPID|\$cid|\$cmd\"")
+      appendLine("done")
       appendLine("echo ${quote(SECTION_SVC)}")
       append(buildServiceStatesCommand(mitigations))
     }
@@ -254,7 +262,8 @@ object DoctorTelemetryApi {
         val parts = trimmed.split('|', limit = 3)
         if (parts.size < 3) return@forEach
         val pid = parts[1].trim().toIntOrNull() ?: return@forEach
-        val name = cleanProcessName(parts[2])
+        val firstTok = parts[2].trim().substringBefore(' ').trim()
+        val name = cleanProcessName(firstTok)
         if (name.isNotEmpty()) result[pid] = name
         return@forEach
       }
@@ -295,15 +304,20 @@ object DoctorTelemetryApi {
     return states
   }
 
-  internal fun parseLogcatStats(raw: String): List<LogcatChatterEntry> {
-    val uidEntries = parseChattiestSection(raw, preferredKind = "UIDs")
-    return uidEntries.ifEmpty { parseChattiestSection(raw, preferredKind = "PIDs") }
+  internal fun parseLogcatStats(
+    raw: String,
+    pidToName: Map<Int, String> = emptyMap(),
+  ): List<LogcatChatterEntry> {
+    val uidEntries = parseChattiestSection(raw, preferredKind = "UIDs", pidToName = pidToName)
+    return uidEntries.ifEmpty { parseChattiestSection(raw, preferredKind = "PIDs", pidToName = pidToName) }
   }
 
   private fun parseChattiestSection(
     raw: String,
     preferredKind: String,
+    pidToName: Map<Int, String>,
   ): List<LogcatChatterEntry> {
+    val isPidSection = preferredKind.equals("PIDs", ignoreCase = true)
     val lines = raw.lines()
     var inSection = false
     val entries = mutableListOf<LogcatChatterEntry>()
@@ -336,13 +350,17 @@ object DoctorTelemetryApi {
         break
       }
 
-      parseLogcatChatterRow(trimmed)?.let { entries += it }
+      parseLogcatChatterRow(trimmed, isPidSection = isPidSection, pidToName = pidToName)?.let { entries += it }
     }
 
     return entries.sortedByDescending { it.sizeBytes }
   }
 
-  private fun parseLogcatChatterRow(line: String): LogcatChatterEntry? {
+  private fun parseLogcatChatterRow(
+    line: String,
+    isPidSection: Boolean,
+    pidToName: Map<Int, String>,
+  ): LogcatChatterEntry? {
     val tokens = line.split(whitespaceRegex).toMutableList()
     if (tokens.size < 3) return null
     val idToken = tokens.first()
@@ -408,7 +426,19 @@ object DoctorTelemetryApi {
 
     if (sizeBytes == null || processEndIdx < 1) return null
     val rawProcessName = tokens.subList(1, processEndIdx + 1).joinToString(" ").trim()
-    val processName = cleanProcessName(rawProcessName)
+    val pidFromId =
+      when {
+        '/' in idToken -> idToken.substringBefore('/').toIntOrNull()
+        isPidSection -> idToken.toIntOrNull()
+        else -> null
+      }
+    val expandedName =
+      if (rawProcessName.startsWith("...") && pidFromId != null) {
+        pidToName[pidFromId]?.takeIf { it.isNotBlank() }
+      } else {
+        null
+      }
+    val processName = expandedName ?: cleanProcessName(rawProcessName)
     if (processName.isEmpty()) return null
 
     return LogcatChatterEntry(
@@ -447,8 +477,9 @@ object DoctorTelemetryApi {
     statsRaw: String,
     recentRaw: String,
     serviceStates: Map<String, VendorServiceState> = emptyMap(),
+    pidToName: Map<Int, String> = emptyMap(),
   ): LogcatChatterReport {
-    val chattiestEntries = parseLogcatStats(statsRaw)
+    val chattiestEntries = parseLogcatStats(statsRaw, pidToName)
     val tagCounts = LinkedHashMap<String, Int>()
     var recentLineCount = 0
     var firstSec: Double? = null
@@ -954,7 +985,7 @@ object DoctorTelemetryApi {
     val snapshot =
       DoctorScanSnapshot(
         scannedAtMs = scannedAtMs,
-        logcat = parseLogcatReport(logcatStatsRaw, logcatRecentRaw, serviceStates),
+        logcat = parseLogcatReport(logcatStatsRaw, logcatRecentRaw, serviceStates, pidToName),
         display = parseDisplayHealth(cpuRaw, sfRaw),
         sensors = parseActiveSensors(sensorsRaw, pidToName),
       )

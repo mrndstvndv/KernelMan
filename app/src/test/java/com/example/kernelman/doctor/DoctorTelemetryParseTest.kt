@@ -482,6 +482,75 @@ class DoctorTelemetryParseTest {
     assertEquals(0L, entries[4].prunedCount)
   }
 
+  @Test
+  fun `parseLogcatStats expands ellipsis-truncated PID names without confusing UIDs and parseProcessMap strips SPID args`() {
+    val pidRaw =
+      """
+      PID ARGS
+      1000 /system/bin/wrong_pid_collision
+      1580 /vendor/bin/hw/vendor.xiaomi.hardware.displayfeature_aidl-service
+      SPID|2561|/vendor/bin/hw/vendor.xiaomi.sensor.collision --config /etc/foo.conf
+      SPID|2562|collision_worker
+      """.trimIndent()
+    val pidMap = DoctorTelemetryApi.parseProcessMap(pidRaw)
+    assertEquals("vendor.xiaomi.hardware.displayfeature_aidl-service", pidMap[1580])
+    assertEquals("vendor.xiaomi.sensor.collision", pidMap[2561])
+    assertEquals("collision_worker", pidMap[2562])
+
+    val stats =
+      """
+      Chattiest UIDs in main log buffer:                           Size
+      UID   PACKAGE                                               BYTES
+      1000  ...something.truncated                                99000
+       PID/UID COMMAND LINE                                      "
+       1580/1000 ...r.xiaomi.hardware.displayfeature_aidl-service 47616
+      """.trimIndent()
+    val parsed = DoctorTelemetryApi.parseLogcatStats(stats, pidMap)
+    assertEquals(2, parsed.size)
+    // Plain UID 1000 in UIDs section must NOT be resolved against pidMap[1000].
+    assertEquals("...something.truncated", parsed[0].processName)
+    assertEquals("1000", parsed[0].uid)
+    // PID/UID row expands via pidMap[1580].
+    assertEquals("vendor.xiaomi.hardware.displayfeature_aidl-service", parsed[1].processName)
+    assertEquals("1580/1000", parsed[1].uid)
+
+    // Chattiest PIDs fallback DOES resolve plain PID entries.
+    val pidSection =
+      """
+      Chattiest PIDs in main log buffer:                           Size
+      1580  ...r.xiaomi.hardware.displayfeature_aidl-service      47616
+      """.trimIndent()
+    val pidEntries = DoctorTelemetryApi.parseLogcatStats(pidSection, pidMap)
+    assertEquals("vendor.xiaomi.hardware.displayfeature_aidl-service", pidEntries.single().processName)
+
+    // End-to-end parseDiagnosticScan expands logcat names AND resolves hidl_client_pid_2561 via SPID.
+    val dumpsys =
+      """
+      Connection Number: 0
+          Operating Mode: NORMAL
+           hidl_client_pid_2561 | WakeLockRefCount 0 | uid 1000 | cache size 0 | max cache size 0 | has sensor access: true
+           Collision Detection Collision Detector Sensor Wakeup 0x00000021 | first flush pending: false | pending flush events 0
+      """.trimIndent()
+    val combined =
+      """
+      ${DoctorTelemetryApi.SECTION_LOGCAT_S}
+      $stats
+      ${DoctorTelemetryApi.SECTION_SENSORS}
+      $dumpsys
+      ${DoctorTelemetryApi.SECTION_PIDS}
+      $pidRaw
+      ${DoctorTelemetryApi.SECTION_SVC}
+      SVC|citsensorservice|stopped
+      """.trimIndent()
+    val (scan, _) = DoctorTelemetryApi.parseDiagnosticScan(combined)
+    assertEquals(
+      "vendor.xiaomi.hardware.displayfeature_aidl-service",
+      scan.logcat.chattiestEntries.first { it.uid == "1580/1000" }.processName,
+    )
+    assertEquals("...something.truncated", scan.logcat.chattiestEntries.first { it.uid == "1000" }.processName)
+    assertEquals("vendor.xiaomi.sensor.collision", scan.sensors.connections.single().packageName)
+  }
+
   @Test(expected = CancellationException::class)
   fun `runDiagnosticScan rethrows CancellationException directly`() =
     runTest {
