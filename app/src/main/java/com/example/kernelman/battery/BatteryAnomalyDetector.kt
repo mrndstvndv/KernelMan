@@ -49,8 +49,32 @@ object BatteryAnomalyDetector {
   private const val PINNED_WARNING_PCT = 65.0
   private const val PINNED_WARM_BATTERY_C = 37.0
 
+  private const val LOGD_UID = 1036
+  private const val LOGD_CPU_WARNING_MS = 3 * MINUTE_MS
+  private const val LOGD_CPU_RATE_BASE_MS = 2 * MINUTE_MS
+  private const val LOGD_CPU_PER_HOUR_MS = 1.5 * MINUTE_MS
+  private const val LOGD_CPU_HIGH_MS = 8 * MINUTE_MS
+  private const val LOGD_SAMPLE_WARNING_PCT = 15.0
+  private const val LOGD_SAMPLE_HIGH_PCT = 30.0
+  private const val HAL_CPU_WARNING_MS = 5 * MINUTE_MS
+  private const val HAL_CPU_HIGH_MS = 10 * MINUTE_MS
+  private const val HAL_MIN_SHARE_PCT = 4.0
+  private const val HAL_SAMPLE_WARNING_PCT = 20.0
+  private const val HAL_SAMPLE_HIGH_PCT = 30.0
+
+  private val doctorProcessTokens =
+    listOf("logd", "system log", "composer", "surfaceflinger", "citsensorservice", "displayfeature")
+  private val composerHalTokens =
+    listOf("display.composer", "graphics.composer", "hwcomposer", "citsensorservice")
+
   /** Kernel-side mirrors of app wakelocks or of simply being plugged in; naming them would blame nobody useful. */
   private val ignoredKernelWakelocks = listOf("PowerManagerService", "ssusb", "usb", "charger", "power-supply", "battery")
+
+  fun isSystemDoctorRelevant(anomaly: BatteryAnomaly): Boolean {
+    if (anomaly.ruleId == AnomalyRule.SYSTEM_HAL_CHATTER) return true
+    val combined = listOfNotNull(anomaly.processName, anomaly.displayName).joinToString(" ").lowercase()
+    return doctorProcessTokens.any { combined.contains(it) }
+  }
 
   fun detect(detail: CycleDetail, nowMs: Long): List<BatteryAnomaly> {
     val context = Context(detail, nowMs)
@@ -63,7 +87,8 @@ object BatteryAnomalyDetector {
         context.sustainedHeat() +
         context.runawayDrain() +
         context.networkChatter() +
-        context.pinnedBoostFloor()
+        context.pinnedBoostFloor() +
+        context.systemHalChatter()
     ).sortedByDescending { it.severity }
   }
 
@@ -73,6 +98,7 @@ object BatteryAnomalyDetector {
     private val plugSessions = detail.plugSessions
     private val heatSpikes = detail.heatSpikes
     private val kernel = detail.kernelWakelocks
+    private val allUsage = detail.appUsage
     private val apps = detail.appUsage.filter { it.processName.isEmpty() }
     private val userApps = apps.filter { !it.isSystem && !AppUsageCalculator.isSystemApp(it.uid, it.packageName) }
     private val screenOffHours = cycle.screenOffMs.toDouble() / HOUR_MS
@@ -474,6 +500,116 @@ object BatteryAnomalyDetector {
             ),
         ),
       )
+    }
+
+    fun systemHalChatter(): List<BatteryAnomaly> {
+      val results = mutableListOf<BatteryAnomaly>()
+      val onBatteryHours = cycle.onBatteryMs.toDouble() / HOUR_MS
+
+      val logdUsage =
+        allUsage.firstOrNull { it.processName.equals("logd", ignoreCase = true) }
+          ?: allUsage.firstOrNull { it.uid == LOGD_UID && it.processName.isEmpty() }
+      val logdCpuMs = logdUsage?.cpuMs ?: 0L
+      val logdHighSamples =
+        samples.count { sample ->
+          sample.topProcesses.any { it.name.equals("logd", ignoreCase = true) && (it.cpuPct ?: 0.0) >= LOGD_SAMPLE_WARNING_PCT }
+        }
+      val logdPeakPct =
+        samples
+          .flatMap(TelemetrySample::topProcesses)
+          .filter { it.name.equals("logd", ignoreCase = true) }
+          .mapNotNull(TopProcess::cpuPct)
+          .maxOrNull() ?: 0.0
+      val logdFlagged =
+        logdCpuMs >= LOGD_CPU_WARNING_MS ||
+          (logdCpuMs >= LOGD_CPU_RATE_BASE_MS && onBatteryHours > 0.0 && logdCpuMs / onBatteryHours >= LOGD_CPU_PER_HOUR_MS) ||
+          logdHighSamples >= 2
+      if (logdFlagged) {
+        val summary =
+          if (logdCpuMs > 0L) {
+            "logd used ${BatteryFormat.duration(logdCpuMs)} of processor time — a daemon or HAL may be spamming logs."
+          } else {
+            "logd stayed busy across $logdHighSamples snapshots (up to ${BatteryFormat.decimal(logdPeakPct, 0)}% CPU)."
+          }
+        results +=
+          anomaly(
+            rule = AnomalyRule.SYSTEM_HAL_CHATTER,
+            severity = if (logdCpuMs >= LOGD_CPU_HIGH_MS || logdPeakPct >= LOGD_SAMPLE_HIGH_PCT) AnomalySeverity.HIGH else AnomalySeverity.WARNING,
+            uid = logdUsage?.uid ?: LOGD_UID,
+            processName = "logd",
+            displayName = "System log (logd)",
+            title = "Excessive logcat chatter detected",
+            summary = summary,
+            hint = "Open System Doctor to inspect the chattiest UIDs, top log tags, and vendor daemon mitigations.",
+            evidence =
+              listOf(
+                "cpuMs" to logdCpuMs,
+                "drainSharePct" to logdUsage?.drainSharePct,
+                "highCpuSamples" to logdHighSamples,
+                "peakCpuPct" to logdPeakPct.takeIf { it > 0.0 },
+              ),
+          )
+      }
+
+      val halNames =
+        (
+          allUsage
+            .filter { it.processName.isNotEmpty() && composerHalTokens.any { token -> it.processName.contains(token, ignoreCase = true) } }
+            .map(AppPowerUsage::processName) +
+            samples
+              .flatMap(TelemetrySample::topProcesses)
+              .filter { proc -> composerHalTokens.any { token -> proc.name.contains(token, ignoreCase = true) } }
+              .map(TopProcess::name)
+        ).distinctBy { it.lowercase() }
+
+      halNames.forEach { procName ->
+        val usageRow =
+          allUsage
+            .filter { it.processName.equals(procName, ignoreCase = true) }
+            .maxByOrNull(AppPowerUsage::cpuMs)
+        val cpuMs = usageRow?.cpuMs ?: 0L
+        val sharePct = usageRow?.drainSharePct ?: 0.0
+        val highSamples =
+          samples.count { sample ->
+            sample.topProcesses.any { it.name.equals(procName, ignoreCase = true) && (it.cpuPct ?: 0.0) >= HAL_SAMPLE_WARNING_PCT }
+          }
+        val peakPct =
+          samples
+            .flatMap(TelemetrySample::topProcesses)
+            .filter { it.name.equals(procName, ignoreCase = true) }
+            .mapNotNull(TopProcess::cpuPct)
+            .maxOrNull() ?: 0.0
+
+        val flagged = (cpuMs >= HAL_CPU_WARNING_MS && sharePct >= HAL_MIN_SHARE_PCT) || highSamples >= 2
+        if (!flagged) return@forEach
+
+        val summary =
+          if (cpuMs >= HAL_CPU_WARNING_MS) {
+            "$procName used ${BatteryFormat.duration(cpuMs)} of processor time (${BatteryFormat.share(sharePct)} share)."
+          } else {
+            "$procName stayed busy across $highSamples snapshots (up to ${BatteryFormat.decimal(peakPct, 0)}% CPU)."
+          }
+        results +=
+          anomaly(
+            rule = AnomalyRule.SYSTEM_HAL_CHATTER,
+            severity = if (cpuMs >= HAL_CPU_HIGH_MS || peakPct >= HAL_SAMPLE_HIGH_PCT) AnomalySeverity.HIGH else AnomalySeverity.WARNING,
+            uid = usageRow?.uid,
+            processName = procName,
+            displayName = procName,
+            title = "$procName ran unusually hot",
+            summary = summary,
+            hint = "Open System Doctor to check compositor load, active ALS sensors, and vendor daemon mitigations.",
+            evidence =
+              listOf(
+                "cpuMs" to cpuMs,
+                "drainSharePct" to sharePct,
+                "highCpuSamples" to highSamples,
+                "peakCpuPct" to peakPct.takeIf { it > 0.0 },
+              ),
+          )
+      }
+
+      return results
     }
 
     /** Process CPU is measured between per-app snapshots, so part of it may belong to use before the screen went off. */

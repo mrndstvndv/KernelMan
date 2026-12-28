@@ -15,3 +15,5 @@ import kotlinx.serialization.Serializable
 
 @Serializable data class ConfigureProfile(val profileId: String? = null) : NavKey
 
+@Serializable data object SystemDoctor : NavKey
+

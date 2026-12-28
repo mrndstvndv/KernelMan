@@ -257,6 +257,42 @@ class BatteryAnomalyDetectorTest {
   }
 
   @Test
+  fun `systemHalChatter flags runaway logd and display composer and links to System Doctor`() {
+    val logdUsage =
+      AppPowerUsage(
+        cycleId = 1L,
+        uid = 1036,
+        processName = "logd",
+        displayLabel = "logd",
+        isSystem = true,
+        drainSharePct = 6.0,
+        fgCpuMs = 0L,
+        bgCpuMs = 9 * MINUTE,
+      )
+    val composerUsage =
+      AppPowerUsage(
+        cycleId = 1L,
+        uid = 1000,
+        processName = "vendor.qti.hardware.display.composer-service",
+        displayLabel = "composer",
+        isSystem = true,
+        drainSharePct = 7.5,
+        fgCpuMs = 0L,
+        bgCpuMs = 12 * MINUTE,
+      )
+
+    val anomalies = detect(usage(logdUsage, composerUsage))
+    assertEquals(2, anomalies.size)
+    assertTrue(anomalies.all { it.ruleId == AnomalyRule.SYSTEM_HAL_CHATTER })
+    assertTrue(anomalies.all { it.severity == AnomalySeverity.HIGH })
+    assertTrue(anomalies.all(BatteryAnomalyDetector::isSystemDoctorRelevant))
+
+    val quietLogd = logdUsage.copy(bgCpuMs = MINUTE, drainSharePct = 0.5)
+    val quietComposer = composerUsage.copy(bgCpuMs = 2 * MINUTE, drainSharePct = 1.0)
+    assertTrue(detect(usage(quietLogd, quietComposer)).isEmpty())
+  }
+
+  @Test
   fun `most serious flags come first`() {
     val anomalies =
       detect(

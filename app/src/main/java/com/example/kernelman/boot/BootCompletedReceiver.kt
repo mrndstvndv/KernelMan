@@ -10,6 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.example.kernelman.battery.BatteryMonitorPreferences
 import com.example.kernelman.battery.BatteryMonitorService
+import com.example.kernelman.doctor.DoctorPreferencesRepository
 import com.example.kernelman.profile.CpuProfileRepository
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
     const val tag = "BootCompletedReceiver"
     const val profileWorkName = "apply-profile-on-boot"
     const val swapWorkName = "disable-swap-on-boot"
+    const val doctorWorkName = "apply-doctor-mitigations-on-boot"
     const val retryBackoffSeconds = 15L
   }
 
@@ -59,7 +61,9 @@ class BootCompletedReceiver : BroadcastReceiver() {
 
   private suspend fun scheduleBootApplyIfEnabled(context: Context) {
     val state = CpuProfileRepository(context).state.first()
-    if (!state.bootSettings.enabled && !state.swapSettings.disableAtBoot) return
+    val doctorPrefs = DoctorPreferencesRepository(context).preferences.first()
+    val hasDoctorMitigations = doctorPrefs.stopOnBootMitigationIds.isNotEmpty()
+    if (!state.bootSettings.enabled && !state.swapSettings.disableAtBoot && !hasDoctorMitigations) return
 
     val workManager = WorkManager.getInstance(context)
     val delaySeconds = state.bootSettings.delaySeconds.toLong()
@@ -80,6 +84,15 @@ class BootCompletedReceiver : BroadcastReceiver() {
           .setBackoffCriteria(BackoffPolicy.LINEAR, retryBackoffSeconds, TimeUnit.SECONDS)
           .build()
       workManager.enqueueUniqueWork(swapWorkName, ExistingWorkPolicy.REPLACE, request)
+    }
+
+    if (hasDoctorMitigations) {
+      val request =
+        OneTimeWorkRequestBuilder<ApplyDoctorMitigationsOnBootWorker>()
+          .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
+          .setBackoffCriteria(BackoffPolicy.LINEAR, retryBackoffSeconds, TimeUnit.SECONDS)
+          .build()
+      workManager.enqueueUniqueWork(doctorWorkName, ExistingWorkPolicy.REPLACE, request)
     }
   }
 }

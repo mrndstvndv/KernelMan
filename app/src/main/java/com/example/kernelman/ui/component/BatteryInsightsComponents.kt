@@ -256,6 +256,7 @@ private fun ruleDescription(rule: AnomalyRule): String =
     AnomalyRule.RUNAWAY_DRAIN_SPIKE -> "Gets stuck using the processor"
     AnomalyRule.BG_NETWORK_CHATTER -> "Uses a lot of background data"
     AnomalyRule.BOOST_FLOOR_PINNED -> "Holds the processor at high speed"
+    AnomalyRule.SYSTEM_HAL_CHATTER -> "System daemon or HAL chatter"
   }
 
 /** Predictions are rounded so they don't claim precision they lack. */

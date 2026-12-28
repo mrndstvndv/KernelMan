@@ -82,6 +82,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.kernelman.battery.AppPowerUsage
 import com.example.kernelman.battery.BatteryAnomaly
+import com.example.kernelman.battery.BatteryAnomalyDetector
 import com.example.kernelman.battery.BatteryFormat
 import com.example.kernelman.battery.BatteryMonitorService
 import com.example.kernelman.battery.BatteryReportExporter
@@ -138,6 +139,7 @@ private sealed interface BatterySheet {
 fun BatteryScreen(
   modifier: Modifier = Modifier,
   isActiveTab: Boolean = true,
+  onOpenSystemDoctor: () -> Unit = {},
   viewModel: BatteryViewModel = viewModel(),
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -184,6 +186,7 @@ fun BatteryScreen(
         onShare = { scope, format -> viewModel.createShareIntent(scope, format) { startActivitySafely(context, it, viewModel::showMessage) } },
         onSave = viewModel::saveTo,
         onMessageShown = viewModel::consumeMessage,
+        onOpenSystemDoctor = onOpenSystemDoctor,
       ),
     modifier = modifier,
   )
@@ -203,6 +206,7 @@ data class BatteryActions(
   val onShare: (ExportScope, ExportFormat) -> Unit = { _, _ -> },
   val onSave: (Uri, ExportScope, ExportFormat) -> Unit = { _, _, _ -> },
   val onMessageShown: () -> Unit = {},
+  val onOpenSystemDoctor: () -> Unit = {},
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -232,6 +236,9 @@ internal fun BatteryScreen(
       TopAppBar(
         title = { Text(text = "Battery", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold) },
         actions = {
+          IconButton(onClick = actions.onOpenSystemDoctor) {
+            Icon(imageVector = KernelIcons.Shield, contentDescription = "System Doctor", modifier = Modifier.size(22.dp))
+          }
           FilledTonalIconButton(onClick = { sheet = BatterySheet.Export }) {
             Icon(imageVector = KernelIcons.Export, contentDescription = "Export for AI", modifier = Modifier.size(20.dp))
           }
@@ -294,6 +301,7 @@ internal fun BatteryScreen(
                 anomalies = detail.anomalies,
                 icons = state.icons,
                 onOpen = { anomaly -> sheet = BatterySheet.Inspector(InspectorTarget(usageFor(detail, anomaly), anomaly)) },
+                onOpenSystemDoctor = actions.onOpenSystemDoctor,
               )
             }
           }
@@ -315,7 +323,7 @@ internal fun BatteryScreen(
   val close = { sheet = null }
   when (val open = sheet) {
     null -> Unit
-    is BatterySheet.Inspector -> InspectorSheet(open.target, state, close)
+    is BatterySheet.Inspector -> InspectorSheet(open.target, state, close, onOpenSystemDoctor = actions.onOpenSystemDoctor)
     BatterySheet.Heat -> state.detail?.let { HeatSheet(it, close) }
     BatterySheet.Insights -> BatteryInsightsSheet(state, close)
     BatterySheet.Export -> ExportSheet(state, actions, close)
@@ -403,7 +411,12 @@ private fun SheetTitle(title: String, subtitle: String? = null) {
 }
 
 @Composable
-private fun InspectorSheet(target: InspectorTarget, state: BatteryUiState, onDismiss: () -> Unit) {
+private fun InspectorSheet(
+  target: InspectorTarget,
+  state: BatteryUiState,
+  onDismiss: () -> Unit,
+  onOpenSystemDoctor: () -> Unit = {},
+) {
   val context = LocalContext.current
   val usage = target.usage
   val anomaly = target.anomaly
@@ -411,6 +424,8 @@ private fun InspectorSheet(target: InspectorTarget, state: BatteryUiState, onDis
   val packageName = usage?.packageName ?: anomaly?.packageName
   // System UIDs share many packages, so there is no single app page worth opening for them.
   val canOpenAppInfo = packageName != null && usage?.isSystem != true
+  val canOpenSystemDoctor =
+    (anomaly != null && BatteryAnomalyDetector.isSystemDoctorRelevant(anomaly)) || usage?.isSystem == true
   var showDetails by remember { mutableStateOf(false) }
 
   BatteryBottomSheet(onDismiss) {
@@ -439,7 +454,17 @@ private fun InspectorSheet(target: InspectorTarget, state: BatteryUiState, onDis
         Text(text = anomaly.actionHint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
-    if (canOpenAppInfo) {
+    if (canOpenSystemDoctor) {
+      Button(
+        onClick = {
+          onDismiss()
+          onOpenSystemDoctor()
+        },
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text(text = "Open System Doctor")
+      }
+    } else if (canOpenAppInfo) {
       Button(onClick = { openAppInfo(context, packageName) }, modifier = Modifier.fillMaxWidth()) { Text(text = "Open App Info") }
     }
 
