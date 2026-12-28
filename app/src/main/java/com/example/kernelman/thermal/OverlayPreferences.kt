@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.map
 const val DefaultOverlayTextSizeSp = 11f
 const val MinOverlayTextSizeSp = 8f
 const val MaxOverlayTextSizeSp = 20f
-const val DefaultOverlayIntervalMs = 1_000L
+const val DefaultOverlayIntervalMs = 2_000L
 const val MinOverlayIntervalMs = 250L
 
 fun clampOverlayTextSizeSp(sizeSp: Float): Float =
