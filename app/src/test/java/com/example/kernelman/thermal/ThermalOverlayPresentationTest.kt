@@ -163,15 +163,17 @@ class ThermalOverlayPresentationTest {
 
   @Test
   fun `stableMetricWidthSample covers expected widest strings`() {
-    assertEquals("88.8°C", stableMetricWidthSample(OverlayMetricItem.CPU_TEMP, useFahrenheit = false))
-    assertEquals("188.8°F", stableMetricWidthSample(OverlayMetricItem.CPU_TEMP, useFahrenheit = true))
-    assertEquals("100%", stableMetricWidthSample(OverlayMetricItem.CPU_LOAD, useFahrenheit = false))
-    assertEquals("100%", stableMetricWidthSample(OverlayMetricItem.GPU_LOAD, useFahrenheit = false))
-    assertEquals("100%", stableMetricWidthSample(OverlayMetricItem.RAM_USAGE, useFahrenheit = false))
-    assertEquals("100%", stableMetricWidthSample(OverlayMetricItem.BATTERY_PERCENT, useFahrenheit = false))
-    assertEquals("1000MHz", stableMetricWidthSample(OverlayMetricItem.GPU_CLOCK, useFahrenheit = false))
-    assertEquals("+18.8W", stableMetricWidthSample(OverlayMetricItem.BATTERY_WATTS, useFahrenheit = false))
-    assertEquals("BYP 888mA", stableMetricWidthSample(OverlayMetricItem.BYPASS_STATUS, useFahrenheit = false))
+    assertEquals("88.8°C", stableMetricWidthSample(OverlayMetricItem.CPU_TEMP, "51.7°C", useFahrenheit = false))
+    assertEquals("188.8°F", stableMetricWidthSample(OverlayMetricItem.CPU_TEMP, "125.1°F", useFahrenheit = true))
+    assertEquals("100%", stableMetricWidthSample(OverlayMetricItem.CPU_LOAD, "42%", useFahrenheit = false))
+    assertEquals("100%", stableMetricWidthSample(OverlayMetricItem.GPU_LOAD, "42%", useFahrenheit = false))
+    assertEquals("100%", stableMetricWidthSample(OverlayMetricItem.RAM_USAGE, "63%", useFahrenheit = false))
+    assertEquals("100%", stableMetricWidthSample(OverlayMetricItem.BATTERY_PERCENT, "82%", useFahrenheit = false))
+    assertEquals("1000MHz", stableMetricWidthSample(OverlayMetricItem.GPU_CLOCK, "580MHz", useFahrenheit = false))
+    assertEquals("+18.8W", stableMetricWidthSample(OverlayMetricItem.BATTERY_WATTS, "-3.4W", useFahrenheit = false))
+    assertEquals("-888mA", stableMetricWidthSample(OverlayMetricItem.BYPASS_STATUS, "793mA", useFahrenheit = false))
+    assertEquals("-888mA", stableMetricWidthSample(OverlayMetricItem.BYPASS_STATUS, "+2.5A", useFahrenheit = false))
+    assertEquals("BYP 888mA", stableMetricWidthSample(OverlayMetricItem.BYPASS_STATUS, "BYP 12mA", useFahrenheit = false))
   }
 
   @Test

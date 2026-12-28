@@ -239,6 +239,7 @@ private fun resolveOverlayEntries(
 
 internal fun stableMetricWidthSample(
   item: OverlayMetricItem,
+  value: String,
   useFahrenheit: Boolean,
 ): String =
   when (item) {
@@ -254,7 +255,7 @@ internal fun stableMetricWidthSample(
     -> "100%"
     OverlayMetricItem.GPU_CLOCK -> "1000MHz"
     OverlayMetricItem.BATTERY_WATTS -> "+18.8W"
-    OverlayMetricItem.BYPASS_STATUS -> "BYP 888mA"
+    OverlayMetricItem.BYPASS_STATUS -> if (value.startsWith("BYP ")) "BYP 888mA" else "-888mA"
   }
 
 internal fun computeOverlayDiff(
@@ -362,6 +363,7 @@ internal class OverlayPillView(context: Context) : LinearLayout(context) {
   private data class MetricSlot(
     val textView: TextView,
     var allocatedWidthPx: Int,
+    var widthSample: String,
   )
 
   private val metricSlots = mutableListOf<MetricSlot>()
@@ -407,7 +409,8 @@ internal class OverlayPillView(context: Context) : LinearLayout(context) {
       OverlayDiffAction.NoOp -> return
       is OverlayDiffAction.RenderStatus -> renderStatus(diff.message, state.textSizeSp, diff.rebuildLayout)
       is OverlayDiffAction.RebuildMetrics -> rebuildMetrics(diff.entries, state.textSizeSp, state.useFahrenheit)
-      is OverlayDiffAction.PatchMetrics -> patchMetrics((nextModel as OverlayRenderModel.Metrics).entries, diff.mutations)
+      is OverlayDiffAction.PatchMetrics ->
+        patchMetrics((nextModel as OverlayRenderModel.Metrics).entries, diff.mutations, state.useFahrenheit)
     }
 
     lastRenderModel = nextModel
@@ -498,8 +501,8 @@ internal class OverlayPillView(context: Context) : LinearLayout(context) {
             text = entry.value
             applyNoFrameRatePreference(this)
           }
-        val sampleWidthPx =
-          ceil(valueView.paint.measureText(stableMetricWidthSample(entry.item, useFahrenheit))).toInt()
+        val widthSample = stableMetricWidthSample(entry.item, entry.value, useFahrenheit)
+        val sampleWidthPx = ceil(valueView.paint.measureText(widthSample)).toInt()
         val valueWidthPx = ceil(valueView.paint.measureText(entry.value)).toInt()
         val allocatedWidthPx = maxOf(sampleWidthPx, valueWidthPx) + 2
 
@@ -515,7 +518,12 @@ internal class OverlayPillView(context: Context) : LinearLayout(context) {
           }
         rowLayout.addView(itemLayout, itemParams)
 
-        metricSlots += MetricSlot(textView = valueView, allocatedWidthPx = allocatedWidthPx)
+        metricSlots +=
+          MetricSlot(
+            textView = valueView,
+            allocatedWidthPx = allocatedWidthPx,
+            widthSample = widthSample,
+          )
       }
 
       val rowParams =
@@ -529,15 +537,28 @@ internal class OverlayPillView(context: Context) : LinearLayout(context) {
   private fun patchMetrics(
     entries: List<ResolvedOverlayEntry>,
     mutations: List<OverlaySlotMutation>,
+    useFahrenheit: Boolean,
   ) {
     mutations.forEach { mutation ->
       val slot = metricSlots.getOrNull(mutation.index) ?: return@forEach
       val entry = entries.getOrNull(mutation.index) ?: return@forEach
       if (mutation.textChanged) {
-        val neededWidthPx = ceil(slot.textView.paint.measureText(entry.value)).toInt() + 2
-        if (neededWidthPx > slot.allocatedWidthPx) {
-          slot.allocatedWidthPx = neededWidthPx
-          slot.textView.layoutParams = slot.textView.layoutParams.apply { width = neededWidthPx }
+        val nextSample = stableMetricWidthSample(entry.item, entry.value, useFahrenheit)
+        val neededValueWidthPx = ceil(slot.textView.paint.measureText(entry.value)).toInt() + 2
+        if (nextSample != slot.widthSample) {
+          val targetWidthPx =
+            maxOf(
+              ceil(slot.textView.paint.measureText(nextSample)).toInt() + 2,
+              neededValueWidthPx,
+            )
+          slot.widthSample = nextSample
+          if (targetWidthPx != slot.allocatedWidthPx) {
+            slot.allocatedWidthPx = targetWidthPx
+            slot.textView.layoutParams = slot.textView.layoutParams.apply { width = targetWidthPx }
+          }
+        } else if (neededValueWidthPx > slot.allocatedWidthPx) {
+          slot.allocatedWidthPx = neededValueWidthPx
+          slot.textView.layoutParams = slot.textView.layoutParams.apply { width = neededValueWidthPx }
         }
         slot.textView.text = entry.value
       }
