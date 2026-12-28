@@ -31,6 +31,7 @@ enum class AnomalyRule {
   RUNAWAY_DRAIN_SPIKE,
   BG_NETWORK_CHATTER,
   BOOST_FLOOR_PINNED,
+  SYSTEM_HAL_CHATTER,
 }
 
 enum class SampleTrigger {

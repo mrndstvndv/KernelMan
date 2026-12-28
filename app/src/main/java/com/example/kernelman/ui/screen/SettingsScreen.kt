@@ -84,7 +84,12 @@ import com.example.kernelman.ui.theme.MyApplicationTheme
 import com.example.kernelman.ui.theme.tabular
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier, viewModel: SettingsViewModel = viewModel()) {
+fun SettingsScreen(
+  onBack: () -> Unit,
+  modifier: Modifier = Modifier,
+  onOpenSystemDoctor: () -> Unit = {},
+  viewModel: SettingsViewModel = viewModel(),
+) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
 
   SettingsScreen(
@@ -98,6 +103,7 @@ fun SettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier, viewModel:
     onDisableSwapNow = viewModel::disableSwapNow,
     onEnableZramNow = viewModel::enableZramNow,
     onRefreshSwap = viewModel::refreshSwap,
+    onOpenSystemDoctor = onOpenSystemDoctor,
     modifier = modifier,
   )
 }
@@ -116,6 +122,7 @@ internal fun SettingsScreen(
   onEnableZramNow: () -> Unit,
   onRefreshSwap: () -> Unit,
   modifier: Modifier = Modifier,
+  onOpenSystemDoctor: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -252,6 +259,44 @@ internal fun SettingsScreen(
           onDisableNow = onDisableSwapNow,
           onEnableNow = onEnableZramNow,
         )
+      }
+
+      item(key = "diagnostics_section") {
+        SectionLabel(
+          title = "Diagnostics",
+          modifier = Modifier.padding(top = 4.dp),
+        )
+      }
+
+      item(key = "system_doctor_card") {
+        KernelCard(
+          modifier = Modifier.clip(RoundedCornerShape(KernelTokens.CardCornerRadius)).clickable(onClick = onOpenSystemDoctor),
+          verticalSpacing = 4.dp,
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Icon(
+              imageVector = KernelIcons.Shield,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                text = "System Doctor",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+              )
+              Text(
+                text = "Scan logcat chatter, compositor CPU, stuck sensors, and vendor daemon mitigations.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
       }
     }
   }

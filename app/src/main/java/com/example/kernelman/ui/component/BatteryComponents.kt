@@ -726,14 +726,28 @@ fun NeedsAttentionCard(
   icons: Map<String, ImageBitmap>,
   onOpen: (BatteryAnomaly) -> Unit,
   modifier: Modifier = Modifier,
+  onOpenSystemDoctor: (() -> Unit)? = null,
 ) {
   if (anomalies.isEmpty()) return
   KernelCard(modifier = modifier, contentPadding = PaddingValues(vertical = 16.dp), verticalSpacing = 4.dp) {
-    Text(
-      text = "Needs attention",
-      style = MaterialTheme.typography.titleMedium,
-      modifier = Modifier.padding(horizontal = 16.dp),
-    )
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "Needs attention",
+        style = MaterialTheme.typography.titleMedium,
+      )
+      if (onOpenSystemDoctor != null) {
+        androidx.compose.material3.TextButton(
+          onClick = onOpenSystemDoctor,
+          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+        ) {
+          Text(text = "System Doctor", style = MaterialTheme.typography.labelLarge)
+        }
+      }
+    }
     anomalies.forEach { anomaly ->
       Row(
         modifier =
@@ -777,6 +791,7 @@ fun anomalyIcon(anomaly: BatteryAnomaly): ImageVector =
     AnomalyRule.SLEEP_BLOCKER -> KernelIcons.Moon
     AnomalyRule.RUNAWAY_DRAIN_SPIKE -> KernelIcons.Warning
     AnomalyRule.BOOST_FLOOR_PINNED -> KernelIcons.Touch
+    AnomalyRule.SYSTEM_HAL_CHATTER -> KernelIcons.Shield
     else -> KernelIcons.Chip
   }
 

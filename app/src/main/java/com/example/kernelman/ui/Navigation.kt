@@ -34,6 +34,7 @@ import com.example.kernelman.ui.screen.BypassScreen
 import com.example.kernelman.ui.screen.BypassViewModel
 import com.example.kernelman.ui.screen.CpuScreen
 import com.example.kernelman.ui.screen.CpuViewModel
+import com.example.kernelman.ui.screen.DoctorScreen
 import com.example.kernelman.ui.screen.ProfilesListScreen
 import com.example.kernelman.ui.screen.SettingsScreen
 import com.example.kernelman.ui.screen.ThermalScreen
@@ -105,6 +106,7 @@ fun MainNavigation(
               KeepAliveTabSlot(selected = selectedTab == TopLevelTab.BATTERY) {
                 BatteryScreen(
                   isActiveTab = isAtRoot && selectedTab == TopLevelTab.BATTERY,
+                  onOpenSystemDoctor = { backStack.add(SystemDoctor) },
                   viewModel = batteryViewModel,
                   modifier = Modifier.fillMaxSize(),
                 )
@@ -156,6 +158,14 @@ fun MainNavigation(
 
         entry<Settings> {
           SettingsScreen(
+            onBack = { backStack.removeLastOrNull() },
+            onOpenSystemDoctor = { backStack.add(SystemDoctor) },
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
+
+        entry<SystemDoctor> {
+          DoctorScreen(
             onBack = { backStack.removeLastOrNull() },
             modifier = Modifier.fillMaxSize(),
           )
