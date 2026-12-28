@@ -1,5 +1,6 @@
 package com.example.kernelman.thermal
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -16,52 +17,15 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LifecycleRegistry
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.savedstate.SavedStateRegistry
-import androidx.savedstate.SavedStateRegistryController
-import androidx.savedstate.SavedStateRegistryOwner
-import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.kernelman.R
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -77,24 +41,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
-  private val savedStateRegistryController = SavedStateRegistryController.create(this)
-  private val lifecycleRegistry = LifecycleRegistry(this)
-
-  override val lifecycle: Lifecycle
-    get() = lifecycleRegistry
-
-  override val savedStateRegistry: SavedStateRegistry
-    get() = savedStateRegistryController.savedStateRegistry
-
+class ThermalOverlayService : Service() {
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private var pollingJob: Job? = null
 
   private lateinit var windowManager: WindowManager
-  private lateinit var floatingView: View
+  private lateinit var overlayPillView: OverlayPillView
   private lateinit var overlayLayoutParams: WindowManager.LayoutParams
 
-  private val overlayState = MutableStateFlow(OverlayUiState())
+  private var overlayState = OverlayUiState()
   private var screenInteractive = true
   private var previousCpuCounters: CpuStatCounters? = null
   private var cachedOverlayPaths: OverlaySysfsPaths? = null
@@ -122,10 +77,6 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
 
     startAsForeground()
 
-    savedStateRegistryController.performAttach()
-    savedStateRegistryController.performRestore(null)
-    lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-
     windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
     screenInteractive = isDeviceScreenInteractive()
 
@@ -151,51 +102,31 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
         gravity = Gravity.TOP or Gravity.START
         x = 16
         y = topOffset
-      }
-
-    var dragAccumX = overlayLayoutParams.x.toFloat()
-    var dragAccumY = overlayLayoutParams.y.toFloat()
-
-    floatingView =
-      ComposeView(this).apply {
-        setViewTreeLifecycleOwner(this@ThermalOverlayService)
-        setViewTreeSavedStateRegistryOwner(this@ThermalOverlayService)
-        setContent {
-          val uiState by overlayState.collectAsStateWithLifecycle()
-          ThermalOverlayPill(
-            state = uiState,
-            modifier =
-              Modifier.pointerInput(Unit) {
-                detectDragGestures { change, dragAmount ->
-                  change.consume()
-                  dragAccumX += dragAmount.x
-                  dragAccumY += dragAmount.y
-                  overlayLayoutParams.x = dragAccumX.roundToInt()
-                  overlayLayoutParams.y = dragAccumY.roundToInt()
-                  runCatching { windowManager.updateViewLayout(this@apply, overlayLayoutParams) }
-                }
-              },
-          )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+          setFrameRateBoostOnTouchEnabled(false)
+          setFrameRatePowerSavingsBalanced(true)
         }
       }
 
-    lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-    lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+    overlayPillView = OverlayPillView(this)
+    attachDragListener(overlayPillView)
+    overlayPillView.render(overlayState)
 
-    windowManager.addView(floatingView, overlayLayoutParams)
+    windowManager.addView(overlayPillView, overlayLayoutParams)
 
     serviceScope.launch {
       OverlayPreferencesRepository(applicationContext).preferences.collect { prefs ->
-        val current = overlayState.value
+        val current = overlayState
         val intervalChanged = prefs.intervalMs != current.intervalMs
         val selectedItemsChanged = prefs.selectedItems != current.selectedItems
-        overlayState.value =
-          current.copy(
+        updateOverlayState { state ->
+          state.copy(
             selectedItems = prefs.selectedItems,
             textSizeSp = prefs.textSizeSp,
             useFahrenheit = prefs.useFahrenheit,
             intervalMs = prefs.intervalMs,
           )
+        }
         if ((intervalChanged || selectedItemsChanged) && screenInteractive) {
           startPolling()
         }
@@ -222,7 +153,7 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
     }
 
     if (intent != null) {
-      val current = overlayState.value
+      val current = overlayState
       val useFahrenheit =
         if (intent.hasExtra(EXTRA_USE_FAHRENHEIT)) {
           intent.getBooleanExtra(EXTRA_USE_FAHRENHEIT, current.useFahrenheit)
@@ -236,7 +167,9 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
           current.intervalMs
         }
       val intervalChanged = intervalMs != current.intervalMs
-      overlayState.value = current.copy(useFahrenheit = useFahrenheit, intervalMs = intervalMs)
+      updateOverlayState { state ->
+        state.copy(useFahrenheit = useFahrenheit, intervalMs = intervalMs)
+      }
       if (intervalChanged && screenInteractive) {
         startPolling()
       }
@@ -251,16 +184,69 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
     stopPolling()
     cachedOverlayPaths = null
     serviceScope.cancel()
-    if (::floatingView.isInitialized) {
-      runCatching { windowManager.removeView(floatingView) }
+    if (::overlayPillView.isInitialized) {
+      runCatching { windowManager.removeView(overlayPillView) }
     }
-    lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-    lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-    lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
     super.onDestroy()
   }
 
   override fun onBind(intent: Intent?): IBinder? = null
+
+  private fun updateOverlayState(transform: (OverlayUiState) -> OverlayUiState) {
+    val next = transform(overlayState)
+    overlayState = next
+    if (::overlayPillView.isInitialized) {
+      overlayPillView.render(next)
+    }
+  }
+
+  @SuppressLint("ClickableViewAccessibility")
+  private fun attachDragListener(view: View) {
+    var startRawX = 0f
+    var startRawY = 0f
+    var startWindowX = 0
+    var startWindowY = 0
+    var moved = false
+    val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+
+    view.setOnTouchListener { target, event ->
+      when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+          startRawX = event.rawX
+          startRawY = event.rawY
+          startWindowX = overlayLayoutParams.x
+          startWindowY = overlayLayoutParams.y
+          moved = false
+          true
+        }
+        MotionEvent.ACTION_MOVE -> {
+          val dx = event.rawX - startRawX
+          val dy = event.rawY - startRawY
+          if (!moved && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+            moved = true
+          }
+          if (moved) {
+            val nextX = (startWindowX + dx).roundToInt()
+            val nextY = (startWindowY + dy).roundToInt()
+            if (nextX != overlayLayoutParams.x || nextY != overlayLayoutParams.y) {
+              overlayLayoutParams.x = nextX
+              overlayLayoutParams.y = nextY
+              runCatching { windowManager.updateViewLayout(target, overlayLayoutParams) }
+            }
+          }
+          true
+        }
+        MotionEvent.ACTION_UP -> {
+          if (!moved) {
+            target.performClick()
+          }
+          true
+        }
+        MotionEvent.ACTION_CANCEL -> true
+        else -> false
+      }
+    }
+  }
 
   private fun startPolling() {
     pollingJob?.cancel()
@@ -268,7 +254,7 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
       serviceScope.launch {
         while (isActive && screenInteractive) {
           try {
-            val selectedItems = overlayState.value.selectedItems
+            val selectedItems = overlayState.selectedItems
             val result =
               ThermalApi.readOverlaySnapshot(
                 selectedItems = selectedItems,
@@ -289,22 +275,23 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
                 previousCpuCounters = null
                 null
               }
-            overlayState.value =
-              overlayState.value.copy(
+            updateOverlayState { state ->
+              state.copy(
                 snapshot = snapshot,
                 cpuUsagePercent = cpuUsagePercent,
                 errorSummary = null,
               )
+            }
           } catch (cancellation: CancellationException) {
             throw cancellation
           } catch (exception: ThermalException) {
             Log.w(tag, "Overlay poll failed: ${exception.error.summary}")
-            overlayState.value = overlayState.value.copy(errorSummary = exception.error.summary)
+            updateOverlayState { state -> state.copy(errorSummary = exception.error.summary) }
           } catch (throwable: Throwable) {
             Log.w(tag, "Overlay poll failed", throwable)
-            overlayState.value = overlayState.value.copy(errorSummary = throwable.message ?: "Error")
+            updateOverlayState { state -> state.copy(errorSummary = throwable.message ?: "Error") }
           }
-          delay(overlayState.value.intervalMs)
+          delay(overlayState.intervalMs)
         }
       }
   }
@@ -435,395 +422,3 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
     }
   }
 }
-
-private enum class OverlayIconType {
-  CPU,
-  GPU,
-  RAM,
-  BATTERY,
-  BOARD,
-  POWER,
-}
-
-private data class OverlayUiState(
-  val snapshot: ThermalSnapshot? = null,
-  val cpuUsagePercent: Float? = null,
-  val selectedItems: List<OverlayMetricItem> = DefaultOverlayItems,
-  val textSizeSp: Float = DefaultOverlayTextSizeSp,
-  val useFahrenheit: Boolean = false,
-  val intervalMs: Long = 1_000L,
-  val errorSummary: String? = null,
-)
-
-private data class ResolvedOverlayEntry(
-  val icon: OverlayIconType,
-  val value: String,
-  val color: Color,
-)
-
-@Composable
-private fun ThermalOverlayPill(
-  state: OverlayUiState,
-  modifier: Modifier = Modifier,
-) {
-  val textSizeSp = state.textSizeSp
-  val iconSize = (textSizeSp + 1f).dp
-  val itemGap = (textSizeSp * 0.55f).coerceAtLeast(5f).dp
-  val rowGap = (textSizeSp * 0.25f).coerceAtLeast(2f).dp
-  val hPad = (textSizeSp * 0.8f).coerceAtLeast(8f).dp
-  val vPad = (textSizeSp * 0.45f).coerceAtLeast(4f).dp
-
-  Surface(
-    modifier = modifier,
-    shape = RoundedCornerShape(10.dp),
-    color = Color.Black.copy(alpha = 0.72f),
-    contentColor = Color.White,
-  ) {
-    val snapshot = state.snapshot
-    if (snapshot == null) {
-      Text(
-        text = state.errorSummary ?: "Reading temps…",
-        style = overlayTextStyle(textSizeSp),
-        modifier = Modifier.padding(horizontal = hPad, vertical = vPad),
-      )
-      return@Surface
-    }
-
-    val entries = resolveOverlayEntries(snapshot, state)
-
-    Column(
-      modifier = Modifier.padding(horizontal = hPad, vertical = vPad),
-      verticalArrangement = Arrangement.spacedBy(rowGap),
-    ) {
-      if (entries.isEmpty()) {
-        Text(
-          text = state.errorSummary ?: "No active sensors",
-          style = overlayTextStyle(textSizeSp),
-        )
-      } else {
-        entries.chunked(3).forEach { rowEntries ->
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(itemGap),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            rowEntries.forEach { entry ->
-              OverlayMetric(
-                icon = entry.icon,
-                iconSize = iconSize,
-                value = entry.value,
-                color = entry.color,
-                textSizeSp = textSizeSp,
-              )
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-private fun resolveOverlayEntries(
-  snapshot: ThermalSnapshot,
-  state: OverlayUiState,
-): List<ResolvedOverlayEntry> {
-  val batTemp = snapshot.summary.battery?.celsius ?: snapshot.battery?.tempCelsius
-  return state.selectedItems.mapNotNull { item ->
-    when (item) {
-      OverlayMetricItem.CPU_TEMP ->
-        snapshot.summary.cpu?.let {
-          ResolvedOverlayEntry(
-            icon = OverlayIconType.CPU,
-            value = formatCompactTemperature(it.celsius, state.useFahrenheit),
-            color = overlaySeverityColor(it.celsius, ThermalCategory.CPU),
-          )
-        }
-      OverlayMetricItem.CPU_LOAD ->
-        state.cpuUsagePercent?.let { usage ->
-          ResolvedOverlayEntry(
-            icon = OverlayIconType.CPU,
-            value = String.format(Locale.US, "%.0f%%", usage),
-            color = Color.White,
-          )
-        } ?: ResolvedOverlayEntry(
-          icon = OverlayIconType.CPU,
-          value = "—",
-          color = Color(0xFFB0BEC5),
-        )
-      OverlayMetricItem.GPU_TEMP ->
-        snapshot.summary.gpu?.let {
-          ResolvedOverlayEntry(
-            icon = OverlayIconType.GPU,
-            value = formatCompactTemperature(it.celsius, state.useFahrenheit),
-            color = overlaySeverityColor(it.celsius, ThermalCategory.GPU),
-          )
-        }
-      OverlayMetricItem.GPU_LOAD ->
-        snapshot.gpu?.busyPercent?.let { busy ->
-          ResolvedOverlayEntry(
-            icon = OverlayIconType.GPU,
-            value = String.format(Locale.US, "%.0f%%", busy),
-            color = Color.White,
-          )
-        }
-      OverlayMetricItem.GPU_CLOCK ->
-        snapshot.gpu?.curFreqMhz?.let { mhz ->
-          ResolvedOverlayEntry(
-            icon = OverlayIconType.GPU,
-            value = String.format(Locale.US, "%.0fMHz", mhz),
-            color = Color.White,
-          )
-        }
-      OverlayMetricItem.RAM_USAGE ->
-        snapshot.memory?.usedPercent?.let { usedPct ->
-          ResolvedOverlayEntry(
-            icon = OverlayIconType.RAM,
-            value = String.format(Locale.US, "%.0f%%", usedPct),
-            color = Color.White,
-          )
-        }
-      OverlayMetricItem.BATTERY_TEMP ->
-        batTemp?.let {
-          ResolvedOverlayEntry(
-            icon = OverlayIconType.BATTERY,
-            value = formatCompactTemperature(it, state.useFahrenheit),
-            color = overlaySeverityColor(it, ThermalCategory.BATTERY),
-          )
-        }
-      OverlayMetricItem.BOARD_TEMP ->
-        snapshot.summary.skinBoard?.let {
-          ResolvedOverlayEntry(
-            icon = OverlayIconType.BOARD,
-            value = formatCompactTemperature(it.celsius, state.useFahrenheit),
-            color = overlaySeverityColor(it.celsius, ThermalCategory.SKIN_BOARD),
-          )
-        }
-      OverlayMetricItem.BATTERY_WATTS ->
-        snapshot.battery?.powerWatts?.let { w ->
-          val sign = if (w > 0.05) "+" else if (w < -0.05) "-" else ""
-          ResolvedOverlayEntry(
-            icon = OverlayIconType.POWER,
-            value = String.format(Locale.US, "%s%.1fW", sign, abs(w)),
-            color = Color(0xFFB0BEC5),
-          )
-        }
-      OverlayMetricItem.BATTERY_PERCENT ->
-        snapshot.battery?.capacityPercent?.let { pct ->
-          ResolvedOverlayEntry(
-            icon = OverlayIconType.BATTERY,
-            value = "$pct%",
-            color = Color.White,
-          )
-        }
-      OverlayMetricItem.BYPASS_STATUS ->
-        snapshot.battery?.let { bat ->
-          val currentMa = bat.rawCurrentUa?.div(1_000L)
-          val fccUa = bat.constantChargeCurrentUa
-          val usbOnline = bat.usbOnline == true
-          val isBypass = usbOnline && fccUa != null && fccUa <= 500_000L
-          val formattedCurrent =
-            when {
-              currentMa == null -> "—"
-              abs(currentMa) >= 1_000L -> String.format(Locale.US, "%+.1fA", currentMa / 1_000.0)
-              else -> "${currentMa}mA"
-            }
-          when {
-            isBypass ->
-              ResolvedOverlayEntry(
-                icon = OverlayIconType.POWER,
-                value = "BYP ${currentMa ?: 0}mA",
-                color = Color(0xFF4ADE80),
-              )
-            usbOnline ->
-              ResolvedOverlayEntry(
-                icon = OverlayIconType.POWER,
-                value = formattedCurrent,
-                color = Color(0xFF60A5FA),
-              )
-            else ->
-              ResolvedOverlayEntry(
-                icon = OverlayIconType.POWER,
-                value = formattedCurrent,
-                color = Color(0xFFB0BEC5),
-              )
-          }
-        }
-    }
-  }
-}
-
-@Composable
-private fun OverlayMetric(
-  icon: OverlayIconType,
-  iconSize: Dp,
-  value: String,
-  color: Color,
-  textSizeSp: Float,
-) {
-  Row(
-    horizontalArrangement = Arrangement.spacedBy(3.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    OverlayMetricIcon(
-      type = icon,
-      tint = Color(0xFFB0BEC5),
-      size = iconSize,
-    )
-    Text(
-      text = value,
-      style = overlayTextStyle(textSizeSp).copy(color = color, fontWeight = FontWeight.SemiBold),
-    )
-  }
-}
-
-@Composable
-private fun OverlayMetricIcon(
-  type: OverlayIconType,
-  tint: Color,
-  size: Dp,
-) {
-  Canvas(modifier = Modifier.size(size)) {
-    val w = this.size.width
-    val h = this.size.height
-    val stroke = (w * 0.11f).coerceAtLeast(1.2f)
-    val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-
-    when (type) {
-      OverlayIconType.CPU -> {
-        val pad = w * 0.22f
-        val body = w - pad * 2f
-        drawRoundRect(
-          color = tint,
-          topLeft = Offset(pad, pad),
-          size = Size(body, body),
-          cornerRadius = CornerRadius(w * 0.1f, w * 0.1f),
-          style = style,
-        )
-        val p1 = w * 0.37f
-        val p2 = w * 0.63f
-        listOf(p1, p2).forEach { pos ->
-          drawLine(tint, Offset(pos, w * 0.06f), Offset(pos, pad), strokeWidth = stroke, cap = StrokeCap.Round)
-          drawLine(tint, Offset(pos, w - pad), Offset(pos, w * 0.94f), strokeWidth = stroke, cap = StrokeCap.Round)
-          drawLine(tint, Offset(w * 0.06f, pos), Offset(pad, pos), strokeWidth = stroke, cap = StrokeCap.Round)
-          drawLine(tint, Offset(w - pad, pos), Offset(w * 0.94f, pos), strokeWidth = stroke, cap = StrokeCap.Round)
-        }
-      }
-      OverlayIconType.GPU -> {
-        drawRoundRect(
-          color = tint,
-          topLeft = Offset(w * 0.08f, h * 0.22f),
-          size = Size(w * 0.84f, h * 0.54f),
-          cornerRadius = CornerRadius(w * 0.1f, w * 0.1f),
-          style = style,
-        )
-        drawCircle(
-          color = tint,
-          radius = w * 0.14f,
-          center = Offset(w * 0.4f, h * 0.49f),
-          style = style,
-        )
-        drawLine(
-          color = tint,
-          start = Offset(w * 0.68f, h * 0.36f),
-          end = Offset(w * 0.68f, h * 0.62f),
-          strokeWidth = stroke,
-          cap = StrokeCap.Round,
-        )
-      }
-      OverlayIconType.RAM -> {
-        drawRoundRect(
-          color = tint,
-          topLeft = Offset(w * 0.08f, h * 0.24f),
-          size = Size(w * 0.84f, h * 0.44f),
-          cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
-          style = style,
-        )
-        listOf(0.24f, 0.42f, 0.58f, 0.76f).forEach { xFrac ->
-          drawLine(
-            color = tint,
-            start = Offset(w * xFrac, h * 0.68f),
-            end = Offset(w * xFrac, h * 0.86f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-          )
-        }
-      }
-      OverlayIconType.BATTERY -> {
-        drawRoundRect(
-          color = tint,
-          topLeft = Offset(w * 0.08f, h * 0.26f),
-          size = Size(w * 0.74f, h * 0.48f),
-          cornerRadius = CornerRadius(w * 0.1f, w * 0.1f),
-          style = style,
-        )
-        drawLine(
-          color = tint,
-          start = Offset(w * 0.9f, h * 0.39f),
-          end = Offset(w * 0.9f, h * 0.61f),
-          strokeWidth = stroke * 1.15f,
-          cap = StrokeCap.Round,
-        )
-        drawRect(
-          color = tint,
-          topLeft = Offset(w * 0.22f, h * 0.39f),
-          size = Size(w * 0.34f, h * 0.22f),
-        )
-      }
-      OverlayIconType.BOARD -> {
-        drawRoundRect(
-          color = tint,
-          topLeft = Offset(w * 0.24f, h * 0.08f),
-          size = Size(w * 0.52f, h * 0.84f),
-          cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
-          style = style,
-        )
-        drawLine(
-          color = tint,
-          start = Offset(w * 0.4f, h * 0.76f),
-          end = Offset(w * 0.6f, h * 0.76f),
-          strokeWidth = stroke,
-          cap = StrokeCap.Round,
-        )
-      }
-      OverlayIconType.POWER -> {
-        val bolt =
-          Path().apply {
-            moveTo(w * 0.58f, h * 0.08f)
-            lineTo(w * 0.24f, h * 0.54f)
-            lineTo(w * 0.50f, h * 0.54f)
-            lineTo(w * 0.42f, h * 0.92f)
-            lineTo(w * 0.76f, h * 0.46f)
-            lineTo(w * 0.50f, h * 0.46f)
-            close()
-          }
-        drawPath(path = bolt, color = tint)
-      }
-    }
-  }
-}
-
-private fun formatCompactTemperature(
-  celsius: Double,
-  useFahrenheit: Boolean,
-): String {
-  val value = if (useFahrenheit) (celsius * 9.0 / 5.0) + 32.0 else celsius
-  val unit = if (useFahrenheit) "°F" else "°C"
-  return String.format(Locale.US, "%.1f%s", value, unit)
-}
-
-private fun overlayTextStyle(textSizeSp: Float): TextStyle =
-  TextStyle(
-    fontSize = textSizeSp.sp,
-    lineHeight = (textSizeSp + 3f).sp,
-    color = Color.White,
-    fontFeatureSettings = "tnum",
-  )
-
-private fun overlaySeverityColor(
-  celsius: Double,
-  category: ThermalCategory,
-): Color =
-  when (ThermalClassifier.severityFor(celsius, category)) {
-    ThermalSeverity.NORMAL -> Color.White
-    ThermalSeverity.WARM -> Color(0xFFFFCA28)
-    ThermalSeverity.HOT -> Color(0xFFFF6E6E)
-  }

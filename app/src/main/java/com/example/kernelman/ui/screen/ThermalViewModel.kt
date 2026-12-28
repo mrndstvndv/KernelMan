@@ -78,7 +78,7 @@ data class ThermalUiState(
   val cpuUsagePercent: Float? = null,
   val sparklines: LiveSparklines = LiveSparklines(),
   val isPaused: Boolean = false,
-  val refreshInterval: RefreshInterval = RefreshInterval.SEC_1,
+  val refreshInterval: RefreshInterval = RefreshInterval.SEC_2,
   val useFahrenheit: Boolean = false,
   val showInactiveAndRaw: Boolean = false,
   val selectedCategory: ThermalCategory? = null,
