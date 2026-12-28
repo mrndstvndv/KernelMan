@@ -97,6 +97,7 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
   private val overlayState = MutableStateFlow(OverlayUiState())
   private var screenInteractive = true
   private var previousCpuCounters: CpuStatCounters? = null
+  private var cachedOverlayPaths: OverlaySysfsPaths? = null
 
   private val screenReceiver =
     object : BroadcastReceiver() {
@@ -187,6 +188,7 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
       OverlayPreferencesRepository(applicationContext).preferences.collect { prefs ->
         val current = overlayState.value
         val intervalChanged = prefs.intervalMs != current.intervalMs
+        val selectedItemsChanged = prefs.selectedItems != current.selectedItems
         overlayState.value =
           current.copy(
             selectedItems = prefs.selectedItems,
@@ -194,7 +196,7 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
             useFahrenheit = prefs.useFahrenheit,
             intervalMs = prefs.intervalMs,
           )
-        if (intervalChanged && screenInteractive) {
+        if ((intervalChanged || selectedItemsChanged) && screenInteractive) {
           startPolling()
         }
       }
@@ -247,6 +249,7 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
     OverlayTileService.requestListeningState(applicationContext)
     runCatching { unregisterReceiver(screenReceiver) }
     stopPolling()
+    cachedOverlayPaths = null
     serviceScope.cancel()
     if (::floatingView.isInitialized) {
       runCatching { windowManager.removeView(floatingView) }
@@ -265,13 +268,27 @@ class ThermalOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner
       serviceScope.launch {
         while (isActive && screenInteractive) {
           try {
-            val snapshot = ThermalApi.readSnapshot()
-            val cpuUsagePercent =
-              ThermalClassifier.computeCpuUsagePercent(
-                previous = previousCpuCounters,
-                current = snapshot.cpuTotalCounters,
+            val selectedItems = overlayState.value.selectedItems
+            val result =
+              ThermalApi.readOverlaySnapshot(
+                selectedItems = selectedItems,
+                cachedPaths = cachedOverlayPaths,
               )
-            previousCpuCounters = snapshot.cpuTotalCounters
+            cachedOverlayPaths = result.paths
+            val snapshot = result.snapshot
+            val cpuUsagePercent =
+              if (OverlayMetricItem.CPU_LOAD in selectedItems) {
+                val usage =
+                  ThermalClassifier.computeCpuUsagePercent(
+                    previous = previousCpuCounters,
+                    current = snapshot.cpuTotalCounters,
+                  )
+                previousCpuCounters = snapshot.cpuTotalCounters
+                usage
+              } else {
+                previousCpuCounters = null
+                null
+              }
             overlayState.value =
               overlayState.value.copy(
                 snapshot = snapshot,
