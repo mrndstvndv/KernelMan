@@ -13,6 +13,7 @@ import com.example.kernelman.doctor.MitigationVerification
 import com.example.kernelman.doctor.VendorServiceState
 import com.example.kernelman.profile.toKernelProfileErrorMessage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +35,8 @@ data class DoctorUiState(
 class DoctorViewModel(application: Application) : AndroidViewModel(application) {
   private companion object {
     const val RECENT_SCAN_MAX_AGE_MS = 30_000L
+    const val UI_SETTLE_DELAY_MS = 400L
+    const val POST_TOGGLE_SETTLE_DELAY_MS = 500L
   }
 
   private val preferencesRepository = DoctorPreferencesRepository(application.applicationContext)
@@ -89,6 +92,7 @@ class DoctorViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       mutableUiState.update { it.copy(isScanning = true, errorMessage = null) }
       try {
+        delay(UI_SETTLE_DELAY_MS)
         val (snapshot, serviceStates) = DoctorTelemetryApi.runDiagnosticScan()
         latestServiceStates = serviceStates
         mutableUiState.update { state ->
@@ -133,6 +137,7 @@ class DoctorViewModel(application: Application) : AndroidViewModel(application) 
               recentScan.display.composerProcessName,
             )
           } else {
+            delay(UI_SETTLE_DELAY_MS)
             val sampled = runCatching { DoctorTelemetryApi.sampleDisplayCpu() }.getOrNull()
             Triple(sampled?.composerCpuPct, sampled?.surfaceFlingerCpuPct, sampled?.composerProcessName)
           }
@@ -152,6 +157,7 @@ class DoctorViewModel(application: Application) : AndroidViewModel(application) 
           )
         }
 
+        delay(POST_TOGGLE_SETTLE_DELAY_MS)
         val afterSample = runCatching { DoctorTelemetryApi.sampleDisplayCpu() }.getOrNull()
         verifications[mitigationId] =
           MitigationVerification(
@@ -212,7 +218,7 @@ class DoctorViewModel(application: Application) : AndroidViewModel(application) 
         mitigation = mitigation,
         state = serviceState,
         applyOnBoot = mitigation.id in stopOnBootIds,
-        triggeredByScan = DoctorMitigations.matchesScan(mitigation, scan),
+        triggeredByScan = serviceState.isRunning && DoctorMitigations.matchesScan(mitigation, scan),
         lastVerification = verifications[mitigation.id],
       )
     }

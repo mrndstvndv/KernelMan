@@ -284,6 +284,7 @@ class DoctorTelemetryParseTest {
             DoctorTelemetryApi.buildSetServiceCommand("citsensorservice", start = false),
             DoctorTelemetryApi.buildSetServiceCommand("citsensorservice", start = true),
             DoctorTelemetryApi.buildDisplayCpuCommand(),
+            DoctorTelemetryApi.buildProcessMapCommand(),
             DoctorTelemetryApi.buildDiagnosticScanCommand(DoctorMitigations.all),
           )
         scripts.forEach { script ->
@@ -295,6 +296,191 @@ class DoctorTelemetryParseTest {
         }
       }
     }
+
+  @Test
+  fun `parseActiveSensors parses AOSP 14-16 dumpsys sensorservice, resolves hidl_client_pid, normalizes names, and sorts ALS first`() {
+    val psOutput =
+      """
+      PID ARGS
+      1496 /vendor/bin/hw/vendor.qti.hardware.display.composer-service
+      1523 /vendor/bin/hw/vendor.xiaomi.hardware.displayfeature_aidl-service
+      2048 [kworker/0:1-events]
+      """.trimIndent()
+    val pidMap = DoctorTelemetryApi.parseProcessMap(psOutput)
+    assertEquals("vendor.qti.hardware.display.composer-service", pidMap[1496])
+    assertEquals("vendor.xiaomi.hardware.displayfeature_aidl-service", pidMap[1523])
+    assertFalse(pidMap.containsKey(2048))
+
+    val dumpsys =
+      """
+      Total 45 h/w sensors, 5 running 0 disabled clients:
+      0x0000001c) active-count = 1; sampling_period(ms) = {200.0}, selected = 200.00 ms; batching_period(ms) = {0.0}, selected = 0.00 ms
+      0x0000000b) active-count = 1; sampling_period(ms) = {0.0}, selected = 0.00 ms; batching_period(ms) = {0.0}, selected = 0.00 ms
+      0x00000001) active-count = 1; sampling_period(ms) = {10.0}, selected = 10.00 ms; batching_period(ms) = {0.0}, selected = 0.00 ms
+      Active sensors:
+      lsm6dsv Accelerometer Non-wakeup (handle=0x00000001, connections=1)
+      sns_smd  Wakeup (handle=0x0000000b, connections=1)
+      tsl2522_fb ambient Ambient Light Sensor Non-wakeup (handle=0x0000001c, connections=1)
+      Connection Number: 0
+          Operating Mode: NORMAL
+           com.android.systemui | WakeLockRefCount 0 | uid 10200 | cache size 0 | max cache size 0 | has sensor access: true
+           lsm6dsv Accelerometer Non-wakeup 0x00000001 | first flush pending: false | pending flush events 0
+      Connection Number: 1
+          Operating Mode: NORMAL
+           android.os.cts.idle | WakeLockRefCount 0 | uid 10300 | cache size 0 | max cache size 0 | has sensor access: true
+      Connection Number: 2
+          Operating Mode: NORMAL
+           com.google.android.gms | WakeLockRefCount 0 | uid 10150 | cache size 0 | max cache size 0 | has sensor access: true
+           sns_smd  Wakeup 0x0000000b | first flush pending: false | pending flush events 0
+      Connection Number: 3
+          Operating Mode: NORMAL
+           hidl_client_pid_1523 | WakeLockRefCount 0 | uid 1000 | cache size 0 | max cache size 0 | has sensor access: true
+           tsl2522_fb ambient Ambient Light Sensor Non-wakeup 0x0000001c | first flush pending: false | pending flush events 0
+      1 direct connections
+      Previous Registrations:
+      01:02:03 + 0x00000099 pid=999 uid=1000 package=should.not.parse
+      """.trimIndent()
+
+    val report = DoctorTelemetryApi.parseActiveSensors(dumpsys, pidMap)
+    assertEquals(3, report.connections.size)
+    assertEquals(DoctorSeverity.HIGH, report.severity)
+
+    // ALS vendor holder is sorted first regardless of dumpsys order.
+    val als = report.connections[0]
+    assertEquals("vendor.xiaomi.hardware.displayfeature_aidl-service", als.packageName)
+    assertEquals(1523, als.pid)
+    assertEquals(1000, als.uid)
+    assertEquals("0x0000001c", als.sensorHandle)
+    assertEquals(5.0, als.requestedRateHz!!, 0.01)
+    assertTrue(als.isAmbientLight)
+
+    // High-rate accelerometer sorted ahead of 0.00 ms sensor.
+    val accel = report.connections[1]
+    assertEquals("com.android.systemui", accel.packageName)
+    assertEquals(100.0, accel.requestedRateHz!!, 0.01)
+
+    // Double spaces normalized and 0.00 ms yields null rate (no Infinity/0.0 Hz).
+    val smd = report.connections[2]
+    assertEquals("com.google.android.gms", smd.packageName)
+    assertEquals("sns_smd Wakeup", smd.sensorName)
+    assertEquals(null, smd.requestedRateHz)
+
+    // End-to-end parseDiagnosticScan passes SECTION_PIDS into sensor resolution.
+    val combined =
+      """
+      ${DoctorTelemetryApi.SECTION_SENSORS}
+      $dumpsys
+      ${DoctorTelemetryApi.SECTION_PIDS}
+      $psOutput
+      ${DoctorTelemetryApi.SECTION_SVC}
+      SVC|citsensorservice|stopped
+      """.trimIndent()
+    val (scan, states) = DoctorTelemetryApi.parseDiagnosticScan(combined)
+    assertEquals(VendorServiceState.STOPPED, states["citsensorservice"])
+    assertEquals("vendor.xiaomi.hardware.displayfeature_aidl-service", scan.sensors.connections.first().packageName)
+  }
+
+  @Test
+  fun `parseLogcatReport suppresses servicemanager false positives, gates stopped citsensorservice, and detects NotifyCwbDone`() {
+    val servicemanagerSpam =
+      buildString {
+        repeat(10) { i ->
+          appendLine("12-28 05:00:0$i.000  100  100 W servicemanager: Could not find vendor.xiaomi.sensor.citsensorservice.ICitSensorService/default in the VINTF manifest.")
+        }
+      }
+
+    // Suppressed both when service state is STOPPED and when unknown/empty.
+    val withStopped =
+      DoctorTelemetryApi.parseLogcatReport(
+        statsRaw = "",
+        recentRaw = servicemanagerSpam,
+        serviceStates = mapOf("citsensorservice" to VendorServiceState.STOPPED),
+      )
+    assertFalse(withStopped.detectedSpamPatterns.any { it.contains("citsensorservice") })
+
+    val withUnknown =
+      DoctorTelemetryApi.parseLogcatReport(
+        statsRaw = "",
+        recentRaw = servicemanagerSpam,
+        serviceStates = emptyMap(),
+      )
+    assertFalse(withUnknown.detectedSpamPatterns.any { it.contains("citsensorservice") })
+
+    // Non-servicemanager citsensorservice lines trigger only when running/unknown, not when STOPPED.
+    val realCitSpam =
+      buildString {
+        repeat(6) { i ->
+          appendLine("12-28 05:01:0$i.000  200  200 I citsensorservice: lux update $i")
+        }
+      }
+    assertFalse(
+      DoctorTelemetryApi
+        .parseLogcatReport("", realCitSpam, mapOf("citsensorservice" to VendorServiceState.STOPPED))
+        .detectedSpamPatterns
+        .any { it.contains("citsensorservice") },
+    )
+    assertTrue(
+      DoctorTelemetryApi
+        .parseLogcatReport("", realCitSpam, mapOf("citsensorservice" to VendorServiceState.RUNNING))
+        .detectedSpamPatterns
+        .any { it.contains("citsensorservice") },
+    )
+
+    // NotifyCwbDone triggers SDM CWB loop detection.
+    val cwbSpam =
+      buildString {
+        repeat(3) { i ->
+          appendLine("12-28 05:02:0$i.000  300  300 D SDM: NotifyCwbDone buffer ready $i")
+        }
+      }
+    assertTrue(
+      DoctorTelemetryApi
+        .parseLogcatReport("", cwbSpam)
+        .detectedSpamPatterns
+        .any { it.contains("SDM Concurrent Writeback") },
+    )
+  }
+
+  @Test
+  fun `parseLogcatStats handles AOSP PID-UID sub-rows, path prefix stripping, and percent or X delta columns`() {
+    val stats =
+      """
+      Chattiest UIDs in main log buffer:                           Size  +/-  Pruned
+      UID   PACKAGE                                               BYTES        NUM
+      1041  audioserver                                          279142
+      1000  system                                               213100  -12.3%   450
+       PID/UID COMMAND LINE                                      "        "
+       1986/1000 system_server                                    71577
+       1496/1000 .../vendor.qti.hardware.display.composer-service 58368   2.5X     120
+       1500/1000 /vendor/bin/hw/displayfeature_aidl-service       42000  +8.4%
+      """.trimIndent()
+
+    val entries = DoctorTelemetryApi.parseLogcatStats(stats)
+    assertEquals(5, entries.size)
+    assertEquals("audioserver", entries[0].processName)
+    assertEquals("1041", entries[0].uid)
+    assertEquals(279_142L, entries[0].sizeBytes)
+    assertEquals(0L, entries[0].prunedCount)
+
+    assertEquals("system", entries[1].processName)
+    assertEquals("1000", entries[1].uid)
+    assertEquals(213_100L, entries[1].sizeBytes)
+    assertEquals(450L, entries[1].prunedCount)
+
+    assertEquals("system_server", entries[2].processName)
+    assertEquals("1986/1000", entries[2].uid)
+    assertEquals(71_577L, entries[2].sizeBytes)
+
+    assertEquals("vendor.qti.hardware.display.composer-service", entries[3].processName)
+    assertEquals("1496/1000", entries[3].uid)
+    assertEquals(58_368L, entries[3].sizeBytes)
+    assertEquals(120L, entries[3].prunedCount)
+
+    assertEquals("displayfeature_aidl-service", entries[4].processName)
+    assertEquals("1500/1000", entries[4].uid)
+    assertEquals(42_000L, entries[4].sizeBytes)
+    assertEquals(0L, entries[4].prunedCount)
+  }
 
   @Test(expected = CancellationException::class)
   fun `runDiagnosticScan rethrows CancellationException directly`() =

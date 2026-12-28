@@ -20,28 +20,37 @@ object DoctorTelemetryApi {
   internal const val SECTION_LOGCAT_S = "===DOCTOR_LOGCAT_S==="
   internal const val SECTION_LOGCAT_RECENT = "===DOCTOR_LOGCAT_RECENT==="
   internal const val SECTION_SENSORS = "===DOCTOR_SENSORS==="
+  internal const val SECTION_PIDS = "===DOCTOR_PIDS==="
   internal const val SECTION_SVC = "===DOCTOR_SVC==="
 
   private val whitespaceRegex = Regex("\\s+")
   private val logcatSectionHeaderRegex = Regex("^Chattiest\\s+(UIDs|PIDs)\\b", RegexOption.IGNORE_CASE)
   private val logcatStopSectionRegex =
     Regex("^(Chattiest|Logging|main|radio|events|system|crash|stats|security|kernel|Total)\\b", RegexOption.IGNORE_CASE)
+  private val logcatChangeTokenRegex = Regex("^[+-]?[0-9]+(?:\\.[0-9]+)?[%X]$", RegexOption.IGNORE_CASE)
   private val sizeWithUnitRegex = Regex("^([0-9]+(?:\\.[0-9]+)?)\\s*(B|KiB|KB|K|MiB|MB|M|GiB|GB|G)?$", RegexOption.IGNORE_CASE)
   private val threadtimeRegex =
     Regex("^\\d{2}-\\d{2}\\s+(\\d{2}):(\\d{2}):(\\d{2})\\.(\\d{3})\\s+\\d+\\s+\\d+\\s+[VDIWEFA]\\s+([^:]+?)\\s*:\\s*(.*)$")
   private val highRateVoteRegex = Regex("(Cat::High|FrameRateCategory::High)")
   private val rectFourIntsRegex = Regex("\\|\\s*(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)\\s*\\|")
   private val connectionHeaderRegex = Regex("^Connection Number:\\s*(\\d+)")
-  private val uidRegex = Regex("\\buid[=:]\\s*(\\d+)", RegexOption.IGNORE_CASE)
-  private val pidRegex = Regex("\\bpid[=:]\\s*(\\d+)", RegexOption.IGNORE_CASE)
+  private val directConnectionsHeaderRegex = Regex("^\\d+\\s+direct\\s+connection", RegexOption.IGNORE_CASE)
+  private val uidRegex = Regex("\\buid(?:\\s*[=:]\\s*|\\s+)(\\d+)", RegexOption.IGNORE_CASE)
+  private val pidRegex = Regex("\\bpid(?:\\s*[=:]\\s*|\\s+)(\\d+)", RegexOption.IGNORE_CASE)
   private val packageEqRegex = Regex("(?:package|mPackageName)\\s*[=:]\\s*([^\\s,)]+)", RegexOption.IGNORE_CASE)
+  private val clientPidPackageRegex = Regex("^(?:[A-Za-z0-9_]+_)?client_pid_(\\d+)$", RegexOption.IGNORE_CASE)
   private val handleRegex = Regex("handle\\s*=\\s*(0x[0-9a-fA-F]+|\\d+)", RegexOption.IGNORE_CASE)
   private val leadingHandleRegex = Regex("^(0x[0-9a-fA-F]+)\\)")
+  private val trailingHandleBeforePipeRegex = Regex("\\b(0x[0-9a-fA-F]+)\\s*\\|")
+  private val trailingHexHandleRegex = Regex("\\s+0x[0-9a-fA-F]+$", RegexOption.IGNORE_CASE)
+  private val deviceSelectedSamplingMsRegex =
+    Regex("sampling_period\\(ms\\)\\s*=\\s*\\{[^}]*\\},?\\s*selected\\s*=\\s*([0-9]+(?:\\.[0-9]+)?)\\s*ms", RegexOption.IGNORE_CASE)
   private val samplingMsRegex = Regex("sampling_period(?:\\(ms\\))?\\s*[=:]\\s*([0-9]+(?:\\.[0-9]+)?)\\s*ms", RegexOption.IGNORE_CASE)
   private val samplingUsRegex = Regex("sampling_period(?:\\(us\\))?\\s*[=:]\\s*([0-9]+(?:\\.[0-9]+)?)\\s*us", RegexOption.IGNORE_CASE)
   private val periodRateHzRegex = Regex("([0-9]+(?:\\.[0-9]+)?)\\s*Hz", RegexOption.IGNORE_CASE)
   private val activeSensorSummaryRegex =
     Regex("^(.+?)\\s*\\(handle=(0x[0-9a-fA-F]+|\\d+),\\s*connections=(\\d+)\\)")
+  private val psRowRegex = Regex("^\\s*(\\d+)\\s+(.+)$")
 
   private val alsTokens = listOf("ambient light", "tsl2522", "light sensor", "stk3", "_als", " als", "als_")
   private val vendorAlsClients = listOf("displayfeature", "citsensorservice", "xiaomi.sensor", "cit")
@@ -211,6 +220,9 @@ object DoctorTelemetryApi {
     true
     """.trimIndent()
 
+  internal fun buildProcessMapCommand(): String =
+    "ps -A -ww -o PID,ARGS 2>/dev/null || ps -A -w -o PID,ARGS 2>/dev/null || ps -A -o PID,ARGS 2>/dev/null || true"
+
   /**
    * Builds one on-demand root command. The 2-second compositor CPU% sample runs FIRST before
    * dumpsys/logcat so our own diagnostic probes never inflate SurfaceFlinger or composer CPU%.
@@ -227,9 +239,36 @@ object DoctorTelemetryApi {
       appendLine("logcat -d -t 500 -v threadtime 2>/dev/null || true")
       appendLine("echo ${quote(SECTION_SENSORS)}")
       appendLine("dumpsys sensorservice 2>/dev/null || true")
+      appendLine("echo ${quote(SECTION_PIDS)}")
+      appendLine(buildProcessMapCommand())
       appendLine("echo ${quote(SECTION_SVC)}")
       append(buildServiceStatesCommand(mitigations))
     }
+
+  internal fun parseProcessMap(raw: String): Map<Int, String> {
+    val result = HashMap<Int, String>()
+    raw.lineSequence().forEach { rawLine ->
+      val trimmed = rawLine.trim()
+      if (trimmed.isEmpty()) return@forEach
+      if (trimmed.startsWith("SPID|")) {
+        val parts = trimmed.split('|', limit = 3)
+        if (parts.size < 3) return@forEach
+        val pid = parts[1].trim().toIntOrNull() ?: return@forEach
+        val name = cleanProcessName(parts[2])
+        if (name.isNotEmpty()) result[pid] = name
+        return@forEach
+      }
+      if (trimmed.startsWith("PID", ignoreCase = true)) return@forEach
+      val match = psRowRegex.matchEntire(trimmed) ?: return@forEach
+      val pid = match.groupValues[1].toIntOrNull() ?: return@forEach
+      val args = match.groupValues[2].trim()
+      if (args.isEmpty() || args.startsWith("[")) return@forEach
+      val firstTok = args.substringBefore(' ').trim()
+      val name = cleanProcessName(firstTok)
+      if (name.isNotEmpty()) result[pid] = name
+    }
+    return result
+  }
 
   internal fun parseServiceState(raw: String?): VendorServiceState {
     val normalized = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
@@ -309,32 +348,44 @@ object DoctorTelemetryApi {
     val idToken = tokens.first()
     if (idToken.none(Char::isDigit)) return null
 
-    // Drop trailing optional percentage or +/- delta columns.
-    while (tokens.size >= 3 && (tokens.last().endsWith("%") || tokens.last().equals("N/A", ignoreCase = true))) {
+    // Drop trailing optional percentage/fold-change or N/A columns.
+    while (
+      tokens.size >= 3 &&
+      (tokens.last().equals("N/A", ignoreCase = true) || logcatChangeTokenRegex.matches(tokens.last()))
+    ) {
       tokens.removeAt(tokens.lastIndex)
     }
 
-    // Try trailing pruned count (`+123` or plain integer after a size token).
+    // Try trailing pruned count (`+123` or plain integer after a change token or size token).
     var pruned = 0L
     var endIdx = tokens.lastIndex
     if (endIdx >= 3) {
       val lastToken = tokens[endIdx]
+      val prevIsChange = logcatChangeTokenRegex.matches(tokens[endIdx - 1])
       val prevIsSize = parseSizeToBytes(tokens[endIdx - 1]) != null
       val prevTwoIsSize = endIdx >= 4 && parseSizeToBytes("${tokens[endIdx - 2]} ${tokens[endIdx - 1]}") != null
-      if ((lastToken.startsWith("+") || prevIsSize || prevTwoIsSize)) {
+      if (lastToken.startsWith("+") || prevIsChange || prevIsSize || prevTwoIsSize) {
         val candidatePruned = lastToken.removePrefix("+").replace(",", "").toLongOrNull()
-        if (candidatePruned != null && (lastToken.startsWith("+") || prevIsSize || prevTwoIsSize)) {
+        if (candidatePruned != null) {
           pruned = candidatePruned.coerceAtLeast(0L)
           endIdx--
         }
       }
     }
 
-    // Also handle optional `+/-` change column right before pruned (e.g., `1.2 MiB +50`).
-    if (endIdx >= 3 && tokens[endIdx].startsWith("+")) {
-      val maybeDelta = tokens[endIdx].removePrefix("+").toLongOrNull()
-      if (maybeDelta != null && pruned == 0L) {
-        pruned = maybeDelta
+    // Skip any N/A, %/X change column, or optional `+/-` delta column now at endIdx.
+    while (
+      endIdx >= 2 &&
+      (tokens[endIdx].equals("N/A", ignoreCase = true) ||
+        logcatChangeTokenRegex.matches(tokens[endIdx]) ||
+        tokens[endIdx].startsWith("+"))
+    ) {
+      if (tokens[endIdx].startsWith("+")) {
+        if (endIdx < 3) break
+        val maybeDelta = tokens[endIdx].removePrefix("+").toLongOrNull()
+        if (maybeDelta != null && pruned == 0L) {
+          pruned = maybeDelta
+        }
       }
       endIdx--
     }
@@ -356,7 +407,8 @@ object DoctorTelemetryApi {
     }
 
     if (sizeBytes == null || processEndIdx < 1) return null
-    val processName = tokens.subList(1, processEndIdx + 1).joinToString(" ").trim()
+    val rawProcessName = tokens.subList(1, processEndIdx + 1).joinToString(" ").trim()
+    val processName = cleanProcessName(rawProcessName)
     if (processName.isEmpty()) return null
 
     return LogcatChatterEntry(
@@ -365,6 +417,12 @@ object DoctorTelemetryApi {
       sizeBytes = sizeBytes,
       prunedCount = pruned,
     )
+  }
+
+  private fun cleanProcessName(raw: String): String {
+    val trimmed = raw.trim()
+    if (!trimmed.contains('/')) return trimmed
+    return trimmed.substringAfterLast('/').trim().ifEmpty { trimmed }
   }
 
   private fun parseSizeToBytes(raw: String): Long? {
@@ -388,6 +446,7 @@ object DoctorTelemetryApi {
   internal fun parseLogcatReport(
     statsRaw: String,
     recentRaw: String,
+    serviceStates: Map<String, VendorServiceState> = emptyMap(),
   ): LogcatChatterReport {
     val chattiestEntries = parseLogcatStats(statsRaw)
     val tagCounts = LinkedHashMap<String, Int>()
@@ -421,12 +480,22 @@ object DoctorTelemetryApi {
       if (lowerTag.contains("libsensor-parsergb") || lowerMsg.contains("libsensor-parsergb")) {
         parseRgbCount++
       }
-      if ((lowerTag.contains("sdm") || lowerMsg.contains("sdm")) &&
-        (lowerMsg.contains("cwb") || lowerMsg.contains("concurrentwriteback") || lowerMsg.contains("writeback"))
+      if (lowerTag.contains("notifycwbdone") ||
+        lowerMsg.contains("notifycwbdone") ||
+        ((lowerTag.contains("sdm") || lowerMsg.contains("sdm")) &&
+          (lowerMsg.contains("cwb") || lowerMsg.contains("concurrentwriteback") || lowerMsg.contains("writeback")))
       ) {
         sdmCwbCount++
       }
-      if (lowerTag.contains("citsensorservice") || lowerMsg.contains("citsensorservice")) {
+      val isServiceLookupNoise =
+        lowerTag == "servicemanager" ||
+          lowerTag == "hwservicemanager" ||
+          lowerMsg.contains("could not find") ||
+          lowerMsg.contains("not found") ||
+          lowerMsg.contains("waiting for service") ||
+          lowerMsg.contains("failed to get service") ||
+          lowerMsg.contains("cannot find service")
+      if (!isServiceLookupNoise && (lowerTag.contains("citsensorservice") || lowerMsg.contains("citsensorservice"))) {
         citSensorCount++
       }
       if ((lowerTag.contains("displayfeature") || lowerMsg.contains("displayfeature")) &&
@@ -458,11 +527,12 @@ object DoctorTelemetryApi {
         null
       }
 
+    val citRunningOrUnknown = serviceStates["citsensorservice"]?.isRunning ?: true
     val spamPatterns =
       buildList {
         if (parseRgbCount >= 5) add("libsensor-parseRGB loop (Xiaomi under-display ALS)")
         if (sdmCwbCount >= 3) add("SDM Concurrent Writeback (CWB) loop")
-        if (citSensorCount >= 5) add("citsensorservice repeated logging")
+        if (citRunningOrUnknown && citSensorCount >= 5) add("citsensorservice repeated logging")
         if (displayFeatureAlsCount >= 3) add("displayfeature ALS chatter")
         val dominant = topTags.firstOrNull()
         if (dominant != null && recentLineCount >= 50 && dominant.count * 100.0 / recentLineCount >= 35.0) {
@@ -614,45 +684,58 @@ object DoctorTelemetryApi {
     )
   }
 
-  internal fun parseActiveSensors(raw: String): ActiveSensorsReport {
+  internal fun parseActiveSensors(
+    raw: String,
+    pidToName: Map<Int, String> = emptyMap(),
+  ): ActiveSensorsReport {
     val connections = mutableListOf<ActiveSensorConnection>()
     val sensorRatesByHandle = HashMap<String, Double>()
     val lines = raw.lines()
 
-    // Collect handle -> rate hints from Active sensors section when available.
+    // Collect handle -> rate hints from Active sensors and SensorDevice sections when available.
     lines.forEach { rawLine ->
       val line = rawLine.trim()
-      val handle = handleRegex.find(line)?.groupValues?.get(1)?.lowercase(Locale.ROOT) ?: return@forEach
+      val rawHandle =
+        handleRegex.find(line)?.groupValues?.get(1)
+          ?: leadingHandleRegex.find(line)?.groupValues?.get(1)
+          ?: return@forEach
       val rateHz = extractRateHz(line) ?: return@forEach
-      sensorRatesByHandle[handle] = rateHz
+      sensorRatesByHandle[normalizeSensorHandle(rawHandle)] = rateHz
     }
 
     var inConnectionBlock = false
-    var isActive = false
     var blockPackage: String? = null
     var blockUid: Int? = null
     var blockPid: Int? = null
     val blockSensors = mutableListOf<Triple<String, String?, Double?>>()
 
     fun flushConnectionBlock() {
-      if (inConnectionBlock && isActive && blockSensors.isNotEmpty()) {
-        val pkg = blockPackage?.ifBlank { null } ?: "Unknown client"
+      if (inConnectionBlock && blockSensors.isNotEmpty()) {
+        val rawPkg = blockPackage?.ifBlank { null }
+        val clientPid = rawPkg?.let { clientPidPackageRegex.matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }
+        val resolvedPid = blockPid ?: clientPid
+        val resolvedPkg =
+          when {
+            clientPid != null -> pidToName[clientPid] ?: rawPkg
+            rawPkg != null -> rawPkg
+            resolvedPid != null -> pidToName[resolvedPid] ?: "PID $resolvedPid"
+            else -> "Unknown client"
+          }
         blockSensors.forEach { (sensorName, handle, rateHz) ->
-          val resolvedRate = rateHz ?: handle?.lowercase(Locale.ROOT)?.let(sensorRatesByHandle::get)
+          val resolvedRate = rateHz ?: handle?.let { sensorRatesByHandle[normalizeSensorHandle(it)] }
           connections +=
             ActiveSensorConnection(
-              packageName = pkg,
-              pid = blockPid,
+              packageName = resolvedPkg,
+              pid = resolvedPid,
               uid = blockUid,
               sensorName = sensorName,
-              sensorHandle = handle,
+              sensorHandle = handle?.let(::normalizeSensorHandle),
               requestedRateHz = resolvedRate?.let(::roundOneDecimal),
               isAmbientLight = isAmbientLightSensor(sensorName),
             )
         }
       }
       inConnectionBlock = false
-      isActive = false
       blockPackage = null
       blockUid = null
       blockPid = null
@@ -667,7 +750,12 @@ object DoctorTelemetryApi {
         continue
       }
       if (!inConnectionBlock) continue
-      if (trimmed.startsWith("Total ", ignoreCase = true) || trimmed.startsWith("Previous Registrations", ignoreCase = true)) {
+      if (trimmed.startsWith("Total ", ignoreCase = true) ||
+        trimmed.startsWith("Previous Registrations", ignoreCase = true) ||
+        trimmed.startsWith("Direct connections", ignoreCase = true) ||
+        trimmed.startsWith("Recent Sensor events", ignoreCase = true) ||
+        directConnectionsHeaderRegex.containsMatchIn(trimmed)
+      ) {
         flushConnectionBlock()
         continue
       }
@@ -677,38 +765,59 @@ object DoctorTelemetryApi {
         trimmed.contains("status: inactive", ignoreCase = true) ||
           trimmed.contains("status: disabled", ignoreCase = true) ||
           trimmed.contains("status: paused", ignoreCase = true)
-      if (trimmed.contains("status: active", ignoreCase = true)) {
-        isActive = true
-      } else if (lineInactive) {
-        isActive = false
-        continue
-      }
+      if (lineInactive) continue
 
-      val pkgMatch = packageEqRegex.find(trimmed)
-      if (pkgMatch != null && blockPackage == null) {
-        blockPackage = pkgMatch.groupValues[1].trim()
-      }
-      if (blockUid == null) {
-        blockUid = uidRegex.find(trimmed)?.groupValues?.get(1)?.toIntOrNull()
-      }
-      if (blockPid == null) {
-        blockPid = pidRegex.find(trimmed)?.groupValues?.get(1)?.toIntOrNull()
-      }
+      val looksLikeFlushInfo =
+        trimmed.contains("first flush pending", ignoreCase = true) ||
+          trimmed.contains("pending flush events", ignoreCase = true) ||
+          trimmed.contains("handle=", ignoreCase = true)
+      val isConnectionMetaLine =
+        !looksLikeFlushInfo &&
+          (trimmed.contains("WakeLockRefCount", ignoreCase = true) ||
+            trimmed.contains("cache size", ignoreCase = true) ||
+            trimmed.contains("has sensor access", ignoreCase = true) ||
+            trimmed.contains("package=", ignoreCase = true) ||
+            trimmed.contains("mPackageName=", ignoreCase = true) ||
+            uidRegex.containsMatchIn(trimmed))
 
-      // Some dumpsys variants put package name on its own line (e.g. `com.foo.bar | uid=1000 | pid=123`).
-      if (blockPackage == null && trimmed.contains("uid=", ignoreCase = true)) {
-        val beforeMeta = trimmed.substringBefore('|').substringBefore('(').substringBefore("uid=").trim()
-        if (beforeMeta.isNotEmpty() && !beforeMeta.contains('=')) {
-          blockPackage = beforeMeta
+      if (isConnectionMetaLine) {
+        val pkgMatch = packageEqRegex.find(trimmed)
+        if (pkgMatch != null && blockPackage == null) {
+          blockPackage = pkgMatch.groupValues[1].trim()
         }
+        if (blockUid == null) {
+          blockUid = uidRegex.find(trimmed)?.groupValues?.get(1)?.toIntOrNull()
+        }
+        if (blockPid == null) {
+          blockPid = pidRegex.find(trimmed)?.groupValues?.get(1)?.toIntOrNull()
+        }
+        if (blockPackage == null) {
+          val rawBeforeMeta = trimmed.substringBefore('|').substringBefore('(').trim()
+          val beforeUid =
+            uidRegex.find(rawBeforeMeta)?.let { rawBeforeMeta.substring(0, it.range.first).trim() } ?: rawBeforeMeta
+          val candidate =
+            pidRegex.find(beforeUid)?.let { beforeUid.substring(0, it.range.first).trim() } ?: beforeUid
+          if (candidate.isNotEmpty() &&
+            !candidate.contains('=') &&
+            !candidate.startsWith("WakeLockRefCount", ignoreCase = true) &&
+            !candidate.startsWith("cache size", ignoreCase = true) &&
+            !candidate.startsWith("has sensor access", ignoreCase = true)
+          ) {
+            blockPackage = candidate
+          }
+        }
+        continue
       }
 
       // Detect sensor lines inside a Connection Number block.
       val handle =
         handleRegex.find(trimmed)?.groupValues?.get(1)
           ?: leadingHandleRegex.find(trimmed)?.groupValues?.get(1)
+          ?: trailingHandleBeforePipeRegex.find(trimmed)?.groupValues?.get(1)
       val looksLikeSensorLine =
         handle != null ||
+          trimmed.contains("first flush pending", ignoreCase = true) ||
+          trimmed.contains("pending flush events", ignoreCase = true) ||
           (trimmed.contains("status:", ignoreCase = true) && trimmed.contains("sensor", ignoreCase = true))
       if (looksLikeSensorLine && !trimmed.startsWith("Operating Mode", ignoreCase = true)) {
         val sensorName = extractSensorName(trimmed)
@@ -740,32 +849,56 @@ object DoctorTelemetryApi {
           break
         }
         val match = activeSensorSummaryRegex.find(trimmed) ?: continue
-        val sensorName = match.groupValues[1].trim()
-        val handle = match.groupValues[2]
+        val sensorName = match.groupValues[1].trim().replace(whitespaceRegex, " ")
+        val handle = normalizeSensorHandle(match.groupValues[2])
         connections +=
           ActiveSensorConnection(
             packageName = "Active listener (${match.groupValues[3]})",
             sensorName = sensorName,
             sensorHandle = handle,
-            requestedRateHz = sensorRatesByHandle[handle.lowercase(Locale.ROOT)]?.let(::roundOneDecimal),
+            requestedRateHz = sensorRatesByHandle[handle]?.let(::roundOneDecimal),
             isAmbientLight = isAmbientLightSensor(sensorName),
           )
       }
     }
 
+    val deduped =
+      connections.distinctBy { conn ->
+        "${conn.packageName}|${conn.pid}|${conn.sensorName}|${conn.sensorHandle?.let(::normalizeSensorHandle)}"
+      }
+    val sorted =
+      deduped.sortedWith(
+        compareByDescending<ActiveSensorConnection> { conn ->
+          conn.isAmbientLight && vendorAlsClients.any { token -> conn.packageName.contains(token, ignoreCase = true) }
+        }
+          .thenByDescending { it.isAmbientLight }
+          .thenByDescending { it.requestedRateHz ?: -1.0 },
+      )
+
     val severity =
       when {
-        connections.any { conn ->
+        sorted.any { conn ->
           conn.isAmbientLight && vendorAlsClients.any { token -> conn.packageName.contains(token, ignoreCase = true) }
         } -> DoctorSeverity.HIGH
-        connections.any { it.isAmbientLight } -> DoctorSeverity.WATCH
+        sorted.any { it.isAmbientLight } -> DoctorSeverity.WATCH
         else -> DoctorSeverity.OK
       }
 
     return ActiveSensorsReport(
-      connections = connections.distinctBy { "${it.packageName}|${it.pid}|${it.sensorName}|${it.sensorHandle}" },
+      connections = sorted,
       severity = severity,
     )
+  }
+
+  private fun normalizeSensorHandle(raw: String): String {
+    val cleaned = raw.trim().lowercase(Locale.ROOT)
+    val parsed =
+      if (cleaned.startsWith("0x")) {
+        cleaned.removePrefix("0x").toLongOrNull(16)
+      } else {
+        cleaned.toLongOrNull(10)
+      }
+    return if (parsed != null) String.format(Locale.ROOT, "0x%08x", parsed) else cleaned
   }
 
   private fun extractSensorName(line: String): String {
@@ -778,18 +911,24 @@ object DoctorTelemetryApi {
       .substringBefore("(handle=")
       .substringBefore('|')
       .trim()
+      .replace(trailingHexHandleRegex, "")
+      .trim()
       .removeSuffix(":")
       .trim()
+      .replace(whitespaceRegex, " ")
   }
 
   private fun extractRateHz(line: String): Double? {
-    samplingMsRegex.find(line)?.groupValues?.get(1)?.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { ms ->
-      return 1000.0 / ms
-    }
-    samplingUsRegex.find(line)?.groupValues?.get(1)?.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { us ->
-      return 1_000_000.0 / us
-    }
-    return periodRateHzRegex.find(line)?.groupValues?.get(1)?.toDoubleOrNull()?.takeIf { it > 0.0 }
+    deviceSelectedSamplingMsRegex.find(line)?.groupValues?.get(1)?.toDoubleOrNull()
+      ?.takeIf { it > 0.0 && it <= 60_000.0 }
+      ?.let { ms -> return 1000.0 / ms }
+    samplingMsRegex.find(line)?.groupValues?.get(1)?.toDoubleOrNull()
+      ?.takeIf { it > 0.0 && it <= 60_000.0 }
+      ?.let { ms -> return 1000.0 / ms }
+    samplingUsRegex.find(line)?.groupValues?.get(1)?.toDoubleOrNull()
+      ?.takeIf { it > 0.0 && it <= 60_000_000.0 }
+      ?.let { us -> return 1_000_000.0 / us }
+    return periodRateHzRegex.find(line)?.groupValues?.get(1)?.toDoubleOrNull()?.takeIf { it >= 0.05 }
   }
 
   private fun isAmbientLightSensor(name: String): Boolean {
@@ -807,22 +946,34 @@ object DoctorTelemetryApi {
     val logcatStatsRaw = sections[SECTION_LOGCAT_S].orEmpty()
     val logcatRecentRaw = sections[SECTION_LOGCAT_RECENT].orEmpty()
     val sensorsRaw = sections[SECTION_SENSORS].orEmpty()
+    val pidsRaw = sections[SECTION_PIDS].orEmpty()
     val svcRaw = sections[SECTION_SVC].orEmpty()
 
+    val serviceStates = parseServiceStatesOutput(svcRaw)
+    val pidToName = parseProcessMap(pidsRaw)
     val snapshot =
       DoctorScanSnapshot(
         scannedAtMs = scannedAtMs,
-        logcat = parseLogcatReport(logcatStatsRaw, logcatRecentRaw),
+        logcat = parseLogcatReport(logcatStatsRaw, logcatRecentRaw, serviceStates),
         display = parseDisplayHealth(cpuRaw, sfRaw),
-        sensors = parseActiveSensors(sensorsRaw),
+        sensors = parseActiveSensors(sensorsRaw, pidToName),
       )
-    return snapshot to parseServiceStatesOutput(svcRaw)
+    return snapshot to serviceStates
   }
 
   private fun splitSections(raw: String): Map<String, String> {
     val result = HashMap<String, StringBuilder>()
     var currentSection: String? = null
-    val knownHeaders = setOf(SECTION_CPU, SECTION_SF, SECTION_LOGCAT_S, SECTION_LOGCAT_RECENT, SECTION_SENSORS, SECTION_SVC)
+    val knownHeaders =
+      setOf(
+        SECTION_CPU,
+        SECTION_SF,
+        SECTION_LOGCAT_S,
+        SECTION_LOGCAT_RECENT,
+        SECTION_SENSORS,
+        SECTION_PIDS,
+        SECTION_SVC,
+      )
 
     raw.lineSequence().forEach { line ->
       val trimmed = line.trim()

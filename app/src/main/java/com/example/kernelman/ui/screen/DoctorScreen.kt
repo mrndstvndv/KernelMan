@@ -5,12 +5,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -252,7 +250,7 @@ private fun DoctorHeroScanCard(
     }
   val summary =
     when {
-      isScanning -> "Sampling SurfaceFlinger & composer CPU for 2 seconds, then inspecting logcat and active sensors…"
+      isScanning -> "Keep screen still — sampling SurfaceFlinger & composer CPU for 2 seconds, then inspecting logcat and active sensors…"
       scan != null -> "Last scanned ${formatRelativeTime(scan.scannedAtMs)}. Diagnostics only run when you tap Scan."
       else -> "Inspect logcat chatter, compositor CPU, Cat::High 120 Hz layers, and stuck ambient light sensors. Nothing is stopped automatically."
     }
@@ -308,17 +306,14 @@ private fun DoctorHeroScanCard(
       enabled = !isScanning,
       modifier = Modifier.fillMaxWidth(),
     ) {
-      if (isScanning) {
-        CircularProgressIndicator(
-          modifier = Modifier.size(16.dp),
-          strokeWidth = 2.dp,
-          color = MaterialTheme.colorScheme.onPrimary,
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(text = "Running diagnostic scan…")
-      } else {
-        Text(text = if (scan == null) "Run Diagnostic Scan" else "Run Scan Again")
-      }
+      Text(
+        text =
+          when {
+            isScanning -> "Sampling compositor & scanning…"
+            scan == null -> "Run Diagnostic Scan"
+            else -> "Run Scan Again"
+          },
+      )
     }
   }
 }
@@ -387,13 +382,25 @@ private fun LogcatChatterCard(report: LogcatChatterReport) {
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text(
-            text = "${entry.processName} (${entry.uid})",
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+          Column(
             modifier = Modifier.weight(1f).padding(end = 8.dp),
-          )
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+          ) {
+            Text(
+              text = entry.processName,
+              style = MaterialTheme.typography.bodySmall,
+              fontWeight = FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = formatChatterIdentity(entry.uid),
+              style = MaterialTheme.typography.labelSmall.tabular(),
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
           val prunedSuffix = if (entry.prunedCount > 0L) " · ${entry.prunedCount} pruned" else ""
           Text(
             text = formatBytes(entry.sizeBytes) + prunedSuffix,
@@ -705,13 +712,14 @@ private fun ToggleButtonLabel(
   isVerifying: Boolean,
   idleLabel: String,
 ) {
-  if (isToggling || isVerifying) {
-    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-    Spacer(modifier = Modifier.width(8.dp))
-    Text(text = if (isToggling) "Applying…" else "Verifying CPU delta…")
-  } else {
-    Text(text = idleLabel)
-  }
+  Text(
+    text =
+      when {
+        isToggling -> "Applying…"
+        isVerifying -> "Verifying CPU delta (2s)…"
+        else -> idleLabel
+      },
+  )
 }
 
 @Composable
@@ -864,6 +872,17 @@ private fun formatBytes(bytes: Long): String =
     bytes >= 1024L -> String.format(Locale.US, "%.1f KiB", bytes / 1024.0)
     else -> "$bytes B"
   }
+
+private fun formatChatterIdentity(rawId: String): String {
+  val trimmed = rawId.trim()
+  return if ('/' in trimmed) {
+    val pid = trimmed.substringBefore('/').trim()
+    val uid = trimmed.substringAfter('/').trim()
+    "PID $pid · UID $uid"
+  } else {
+    "UID $trimmed"
+  }
+}
 
 private fun formatDelta(
   before: Double?,
