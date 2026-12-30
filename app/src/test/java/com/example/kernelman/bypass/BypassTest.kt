@@ -4,6 +4,8 @@ import com.example.kernelman.thermal.OverlayMetricItem
 import com.example.kernelman.thermal.ThermalApi
 import com.example.kernelman.thermal.decodeOverlayItems
 import com.example.kernelman.thermal.encodeOverlayItems
+import java.io.File
+import java.util.zip.ZipFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -250,6 +252,79 @@ class BypassTest {
       ModuleInstallState.Installed(version = "v1.1.0", versionCode = 110, updateAvailable = false),
       upToDate,
     )
+
+    val v111 =
+      BypassModuleManager.parseModuleProp(
+        """
+        id=poco_f6_bypass
+        version=v1.1.1
+        versionCode=111
+        """.trimIndent(),
+      )
+    assertEquals(
+      ModuleInstallState.Installed(version = "v1.1.0", versionCode = 110, updateAvailable = true),
+      BypassModuleManager.resolveModuleInstallState(
+        stagedProp = null,
+        activeProp = v110,
+        rootMethod = RootInstallMethod.KSU_NEXT,
+      ),
+    )
+    assertEquals(
+      ModuleInstallState.Installed(version = "v1.1.1", versionCode = 111, updateAvailable = false),
+      BypassModuleManager.resolveModuleInstallState(
+        stagedProp = null,
+        activeProp = v111,
+        rootMethod = RootInstallMethod.KSU_NEXT,
+      ),
+    )
+  }
+
+  @Test
+  fun `bundled bypass module zip matches version constants and scripts pass syntax check`() {
+    val zipFile =
+      listOf(
+        File("src/main/assets/${BypassModuleManager.ASSET_NAME}"),
+        File("app/src/main/assets/${BypassModuleManager.ASSET_NAME}"),
+      ).firstOrNull(File::exists)
+    assertNotNull("Bundled zip asset not found", zipFile)
+
+    ZipFile(zipFile!!).use { zip ->
+      val prop = zip.getEntry("module.prop")?.let { entry ->
+        zip.getInputStream(entry).bufferedReader().use { it.readText() }
+      }.orEmpty()
+      val parsedProp = BypassModuleManager.parseModuleProp(prop)
+      assertNotNull(parsedProp)
+      assertEquals(BypassModuleManager.MODULE_ID, parsedProp?.id)
+      assertEquals(BypassModuleManager.BUNDLED_VERSION_NAME, parsedProp?.version)
+      assertEquals(BypassModuleManager.BUNDLED_VERSION_CODE, parsedProp?.versionCode)
+
+      val config = zip.getEntry("config.conf")?.let { entry ->
+        zip.getInputStream(entry).bufferedReader().use { it.readText() }
+      }.orEmpty()
+      assertTrue(config.contains("POLL_INTERVAL=5"))
+      assertTrue(config.contains("ACTIVE_BYPASS_POLL_INTERVAL=1"))
+
+      val bypassd = zip.getEntry("bypassd.sh")?.let { entry ->
+        zip.getInputStream(entry).bufferedReader().use { it.readText() }
+      }.orEmpty()
+      assertTrue(bypassd.contains("ACTIVE_BYPASS_POLL_INTERVAL"))
+      assertTrue(bypassd.contains("RETRY_FAST"))
+
+      val bypassctl = zip.getEntry("system/bin/bypassctl")?.let { entry ->
+        zip.getInputStream(entry).bufferedReader().use { it.readText() }
+      }.orEmpty()
+      assertTrue(bypassctl.contains("ACTIVE_BYPASS_POLL_INTERVAL"))
+
+      if (File("/bin/sh").exists()) {
+        listOf("bypassd.sh" to bypassd, "system/bin/bypassctl" to bypassctl).forEach { (name, script) ->
+          val process = ProcessBuilder("/bin/sh", "-n").redirectErrorStream(true).start()
+          process.outputStream.bufferedWriter().use { it.write(script) }
+          val output = process.inputStream.bufferedReader().readText()
+          val exitCode = process.waitFor()
+          assertEquals("sh -n failed for $name: $output", 0, exitCode)
+        }
+      }
+    }
   }
 
   @Test
