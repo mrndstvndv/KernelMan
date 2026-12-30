@@ -261,19 +261,27 @@ class BypassTest {
         versionCode=111
         """.trimIndent(),
       )
+    val v112 =
+      BypassModuleManager.parseModuleProp(
+        """
+        id=poco_f6_bypass
+        version=v1.1.2
+        versionCode=112
+        """.trimIndent(),
+      )
     assertEquals(
-      ModuleInstallState.Installed(version = "v1.1.0", versionCode = 110, updateAvailable = true),
+      ModuleInstallState.Installed(version = "v1.1.1", versionCode = 111, updateAvailable = true),
       BypassModuleManager.resolveModuleInstallState(
         stagedProp = null,
-        activeProp = v110,
+        activeProp = v111,
         rootMethod = RootInstallMethod.KSU_NEXT,
       ),
     )
     assertEquals(
-      ModuleInstallState.Installed(version = "v1.1.1", versionCode = 111, updateAvailable = false),
+      ModuleInstallState.Installed(version = "v1.1.2", versionCode = 112, updateAvailable = false),
       BypassModuleManager.resolveModuleInstallState(
         stagedProp = null,
-        activeProp = v111,
+        activeProp = v112,
         rootMethod = RootInstallMethod.KSU_NEXT,
       ),
     )
@@ -304,19 +312,36 @@ class BypassTest {
       assertTrue(config.contains("POLL_INTERVAL=5"))
       assertTrue(config.contains("ACTIVE_BYPASS_POLL_INTERVAL=1"))
 
-      val bypassd = zip.getEntry("bypassd.sh")?.let { entry ->
-        zip.getInputStream(entry).bufferedReader().use { it.readText() }
-      }.orEmpty()
+      fun readEntry(name: String): String =
+        zip.getEntry(name)?.let { entry ->
+          zip.getInputStream(entry).bufferedReader().use { it.readText() }
+        }.orEmpty()
+
+      val bypassd = readEntry("bypassd.sh")
+      val service = readEntry("service.sh")
+      val bypassctl = readEntry("system/bin/bypassctl")
+      val uninstall = readEntry("uninstall.sh")
+
       assertTrue(bypassd.contains("ACTIVE_BYPASS_POLL_INTERVAL"))
       assertTrue(bypassd.contains("RETRY_FAST"))
-
-      val bypassctl = zip.getEntry("system/bin/bypassctl")?.let { entry ->
-        zip.getInputStream(entry).bufferedReader().use { it.readText() }
-      }.orEmpty()
       assertTrue(bypassctl.contains("ACTIVE_BYPASS_POLL_INTERVAL"))
 
+      listOf(
+        "bypassd.sh" to bypassd,
+        "service.sh" to service,
+        "system/bin/bypassctl" to bypassctl,
+        "uninstall.sh" to uninstall,
+      ).forEach { (name, script) ->
+        assertTrue("$name must validate /proc cmdline via is_bypassd_pid", script.contains("is_bypassd_pid"))
+      }
+
       if (File("/bin/sh").exists()) {
-        listOf("bypassd.sh" to bypassd, "system/bin/bypassctl" to bypassctl).forEach { (name, script) ->
+        listOf(
+          "bypassd.sh" to bypassd,
+          "service.sh" to service,
+          "system/bin/bypassctl" to bypassctl,
+          "uninstall.sh" to uninstall,
+        ).forEach { (name, script) ->
           val process = ProcessBuilder("/bin/sh", "-n").redirectErrorStream(true).start()
           process.outputStream.bufferedWriter().use { it.write(script) }
           val output = process.inputStream.bufferedReader().readText()
@@ -324,6 +349,74 @@ class BypassTest {
           assertEquals("sh -n failed for $name: $output", 0, exitCode)
         }
       }
+    }
+  }
+
+  @Test
+  fun `stale PID validation ignores unrelated live processes and matches real bypassd_sh`() {
+    if (!File("/bin/sh").exists() || !File("/proc/self/cmdline").exists()) return
+    val zipFile =
+      listOf(
+        File("src/main/assets/${BypassModuleManager.ASSET_NAME}"),
+        File("app/src/main/assets/${BypassModuleManager.ASSET_NAME}"),
+      ).firstOrNull(File::exists)
+    assertNotNull("Bundled zip asset not found", zipFile)
+
+    val bypassd: String
+    val uninstall: String
+    ZipFile(zipFile!!).use { zip ->
+      bypassd = zip.getInputStream(zip.getEntry("bypassd.sh")).bufferedReader().use { it.readText() }
+      uninstall = zip.getInputStream(zip.getEntry("uninstall.sh")).bufferedReader().use { it.readText() }
+    }
+
+    val helpersStart = bypassd.indexOf("is_uint() {")
+    val helpersEnd = bypassd.indexOf("\nload_config() {")
+    assertTrue("Could not extract is_uint/is_bypassd_pid helpers", helpersStart >= 0 && helpersEnd > helpersStart)
+    val helpers = bypassd.substring(helpersStart, helpersEnd)
+
+    val tempDir = File(System.getProperty("java.io.tmpdir"), "kernelman-pid-test-${System.nanoTime()}")
+    val runDir = File(tempDir, "run").apply { mkdirs() }
+    val uninstallScript = File(tempDir, "uninstall.sh").apply { writeText(uninstall) }
+    val fakeBypassdScript = File(tempDir, "bypassd.sh").apply { writeText("echo $$\nsleep 30\n") }
+
+    val unrelatedProc = ProcessBuilder("/bin/sh", "-c", "echo $$; exec sleep 30").start()
+    val realBypassdProc = ProcessBuilder("/bin/sh", fakeBypassdScript.absolutePath).start()
+    try {
+      val unrelatedPid = unrelatedProc.inputStream.bufferedReader().readLine()?.trim()?.toLongOrNull()
+      val realBypassdPid = realBypassdProc.inputStream.bufferedReader().readLine()?.trim()?.toLongOrNull()
+      assertNotNull("Failed to read unrelated PID", unrelatedPid)
+      assertNotNull("Failed to read bypassd.sh PID", realBypassdPid)
+      File(runDir, "bypassd.pid").writeText("$unrelatedPid\n")
+
+      // uninstall.sh must NOT kill an unrelated process whose PID is in run/bypassd.pid.
+      val uninstallExit =
+        ProcessBuilder("/bin/sh", uninstallScript.absolutePath)
+          .redirectErrorStream(true)
+          .start()
+          .waitFor()
+      assertEquals(0, uninstallExit)
+      assertTrue("uninstall.sh killed unrelated live process!", unrelatedProc.isAlive)
+
+      // is_bypassd_pid must reject unrelated live PID and accept a live bypassd.sh PID.
+      val rejectCode =
+        ProcessBuilder("/bin/sh", "-c", "$helpers\nis_bypassd_pid $unrelatedPid")
+          .redirectErrorStream(true)
+          .start()
+          .waitFor()
+      assertTrue("Expected is_bypassd_pid to reject unrelated PID $unrelatedPid", rejectCode != 0)
+
+      val acceptCode =
+        ProcessBuilder("/bin/sh", "-c", "$helpers\nis_bypassd_pid $realBypassdPid")
+          .redirectErrorStream(true)
+          .start()
+          .waitFor()
+      assertEquals("Expected is_bypassd_pid to accept bypassd.sh PID $realBypassdPid", 0, acceptCode)
+    } finally {
+      unrelatedProc.destroyForcibly()
+      realBypassdProc.destroyForcibly()
+      unrelatedProc.waitFor()
+      realBypassdProc.waitFor()
+      tempDir.deleteRecursively()
     }
   }
 

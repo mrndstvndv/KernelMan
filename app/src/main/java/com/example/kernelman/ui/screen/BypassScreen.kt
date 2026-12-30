@@ -586,7 +586,7 @@ private fun ModuleSetupCard(
           moduleState.isDisabled ->
             "poco_f6_bypass (${moduleState.version}) is disabled in your root manager."
           else ->
-            "Installed ${moduleState.version}. Update to ${BypassModuleManager.BUNDLED_VERSION_NAME} for adaptive 1s bypass polling, thermal cutoff tuning, and FCC keep-alive."
+            "Installed ${moduleState.version}. Update to ${BypassModuleManager.BUNDLED_VERSION_NAME} for boot PID validation, adaptive 1s polling, and thermal/FCC fixes."
         }
     }
 

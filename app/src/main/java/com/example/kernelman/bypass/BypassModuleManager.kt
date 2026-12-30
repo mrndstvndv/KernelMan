@@ -14,8 +14,8 @@ object BypassModuleManager {
   private const val tag = "BypassModuleManager"
 
   const val MODULE_ID = "poco_f6_bypass"
-  const val BUNDLED_VERSION_NAME = "v1.1.1"
-  const val BUNDLED_VERSION_CODE = 111
+  const val BUNDLED_VERSION_NAME = "v1.1.2"
+  const val BUNDLED_VERSION_CODE = 112
   const val ASSET_NAME = "poco-f6-bypass-module.zip"
 
   const val ACTIVE_MODULE_DIR = "/data/adb/modules/$MODULE_ID"
