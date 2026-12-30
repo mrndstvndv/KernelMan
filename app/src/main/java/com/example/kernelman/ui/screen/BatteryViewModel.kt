@@ -127,6 +127,14 @@ class BatteryViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch { preferences.setAlertsEnabled(enabled) }
   }
 
+  fun setTempAlertEnabled(enabled: Boolean) {
+    viewModelScope.launch { preferences.setTempAlertEnabled(enabled) }
+  }
+
+  fun setTempAlertC(celsius: Int) {
+    viewModelScope.launch { preferences.setTempAlertC(celsius) }
+  }
+
   fun setMeaningfulChargeDelta(deltaPct: Int) {
     viewModelScope.launch { preferences.setMeaningfulChargeDeltaPct(deltaPct) }
   }

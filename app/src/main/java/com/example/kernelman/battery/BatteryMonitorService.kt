@@ -30,7 +30,11 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -53,13 +57,18 @@ class BatteryMonitorService : Service() {
   private var lastPowerFlow: String? = null
   private var lastNotificationText: String? = null
   private val lastAlertAtMs = HashMap<AnomalyRule, Long>()
+  private val batteryTempC = MutableStateFlow<Double?>(null)
 
   private val receiver =
     object : BroadcastReceiver() {
       override fun onReceive(context: Context, intent: Intent) {
         val nowMs = SystemClock.elapsedRealtime()
         when (intent.action) {
-          Intent.ACTION_BATTERY_CHANGED -> events.trySend(batteryChanged(intent, nowMs))
+          Intent.ACTION_BATTERY_CHANGED -> {
+            val tenths = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+            if (tenths != Int.MIN_VALUE) batteryTempC.value = tenths / 10.0
+            events.trySend(batteryChanged(intent, nowMs))
+          }
           Intent.ACTION_POWER_CONNECTED -> events.trySend(Event.Record(SampleTrigger.PLUGGED))
           Intent.ACTION_POWER_DISCONNECTED -> events.trySend(Event.Record(SampleTrigger.UNPLUGGED))
           Intent.ACTION_SCREEN_OFF -> {
@@ -105,6 +114,7 @@ class BatteryMonitorService : Service() {
 
     // Checkpoints requested by the Battery screen or an export refresh the notification too.
     scope.launch { recorder.live.collect { live -> if (live != null) updateNotification(live) } }
+    scope.launch { watchTemperature() }
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -148,6 +158,19 @@ class BatteryMonitorService : Service() {
           return
         }
       }
+    }
+  }
+
+  /** Separate from checkpoints, which can take seconds of root work and don't run on every temperature change. */
+  private suspend fun watchTemperature() {
+    val alarm = BatteryTempAlarm()
+    val limits =
+      BatteryMonitorPreferences(applicationContext)
+        .preferences
+        .map { prefs -> prefs.tempAlertC.takeIf { prefs.monitoringEnabled && prefs.tempAlertEnabled } }
+        .distinctUntilChanged()
+    combine(batteryTempC.filterNotNull(), limits) { tempC, limitC -> tempC to limitC }.collect { (tempC, limitC) ->
+      if (alarm.onReading(tempC, limitC) && limitC != null) alertTemperature(tempC, limitC)
     }
   }
 
@@ -255,6 +278,21 @@ class BatteryMonitorService : Service() {
     }
   }
 
+  private fun alertTemperature(tempC: Double, limitC: Int) {
+    createChannel(CHANNEL_TEMPERATURE, "Battery temperature", "The battery reached the temperature you set", NotificationManager.IMPORTANCE_HIGH)
+    val notification =
+      NotificationCompat
+        .Builder(this, CHANNEL_TEMPERATURE)
+        .setSmallIcon(R.drawable.ic_stat_battery)
+        .setContentTitle("Battery is at ${BatteryFormat.temp(tempC)}")
+        .setContentText("It reached your $limitC°C alert.")
+        .setContentIntent(openBatteryTab())
+        .setAutoCancel(true)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .build()
+    notify(TEMPERATURE_NOTIFICATION_ID, notification)
+  }
+
   private fun openBatteryTab(): PendingIntent =
     PendingIntent.getActivity(
       this,
@@ -291,7 +329,9 @@ class BatteryMonitorService : Service() {
     private const val tag = "BatteryMonitorService"
     private const val CHANNEL_ONGOING = "battery_monitor_ongoing"
     private const val CHANNEL_ALERTS = "battery_monitor_alerts"
+    private const val CHANNEL_TEMPERATURE = "battery_monitor_temperature"
     private const val NOTIFICATION_ID = 1002
+    private const val TEMPERATURE_NOTIFICATION_ID = 1003
     private const val ALERT_NOTIFICATION_BASE_ID = 1100
     private const val ALERT_COOLDOWN_MS = 60 * 60_000L
     private const val DUPLICATE_WINDOW_MS = 3_000L

@@ -7,6 +7,8 @@ import kotlinx.serialization.json.JsonObject
 const val BATTERY_EXPORT_SCHEMA_VERSION = 2
 const val DEFAULT_MEANINGFUL_CHARGE_DELTA_PCT = 15
 const val DEFAULT_MEANINGFUL_CHARGE_LEVEL_PCT = 80
+const val DEFAULT_TEMP_ALERT_C = 38
+val TEMP_ALERT_RANGE_C = 30..50
 const val BYPASS_FCC_THRESHOLD_UA = 500_000L
 
 enum class CycleStatus { ACTIVE, COMPLETED }
@@ -309,6 +311,8 @@ data class MonitorPreferences(
   val monitoringEnabled: Boolean = false,
   val startOnBoot: Boolean = true,
   val alertsEnabled: Boolean = false,
+  val tempAlertEnabled: Boolean = true,
+  val tempAlertC: Int = DEFAULT_TEMP_ALERT_C,
   val meaningfulChargeDeltaPct: Int = DEFAULT_MEANINGFUL_CHARGE_DELTA_PCT,
   /** 0 keeps everything forever. */
   val retentionDays: Int = 0,

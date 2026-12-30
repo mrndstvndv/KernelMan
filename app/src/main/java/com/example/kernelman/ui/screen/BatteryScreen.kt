@@ -49,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
@@ -72,6 +73,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -91,6 +94,7 @@ import com.example.kernelman.battery.CycleStatus
 import com.example.kernelman.battery.ExportFormat
 import com.example.kernelman.battery.ExportScope
 import com.example.kernelman.battery.HeatSpike
+import com.example.kernelman.battery.TEMP_ALERT_RANGE_C
 import com.example.kernelman.ui.component.BatteryHealthStripCard
 import com.example.kernelman.ui.component.BatteryHeroCard
 import com.example.kernelman.ui.component.BatteryInsightsContent
@@ -118,6 +122,7 @@ import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.TimeZone
+import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonPrimitive
 
 /** What the App / Process Inspector sheet is showing. */
@@ -174,6 +179,8 @@ fun BatteryScreen(
         onSelectCycle = viewModel::selectCycle,
         onStartOnBootChange = viewModel::setStartOnBoot,
         onAlertsChange = viewModel::setAlertsEnabled,
+        onTempAlertChange = viewModel::setTempAlertEnabled,
+        onTempAlertCChange = viewModel::setTempAlertC,
         onMeaningfulChargeChange = viewModel::setMeaningfulChargeDelta,
         onRetentionChange = viewModel::setRetentionDays,
         onClearHistory = viewModel::clearHistory,
@@ -199,6 +206,8 @@ data class BatteryActions(
   val onSelectCycle: (Long?) -> Unit = {},
   val onStartOnBootChange: (Boolean) -> Unit = {},
   val onAlertsChange: (Boolean) -> Unit = {},
+  val onTempAlertChange: (Boolean) -> Unit = {},
+  val onTempAlertCChange: (Int) -> Unit = {},
   val onMeaningfulChargeChange: (Int) -> Unit = {},
   val onRetentionChange: (Int) -> Unit = {},
   val onClearHistory: () -> Unit = {},
@@ -748,6 +757,13 @@ private fun MonitorSettingsSheet(
         checked = preferences.alertsEnabled,
         onChange = actions.onAlertsChange,
       )
+      SettingSwitch(
+        title = "Battery temperature alert",
+        description = "Notify when the battery reaches ${preferences.tempAlertC}°C",
+        checked = preferences.tempAlertEnabled,
+        onChange = actions.onTempAlertChange,
+      )
+      if (preferences.tempAlertEnabled) TempAlertSlider(celsius = preferences.tempAlertC, onChange = actions.onTempAlertCChange)
     }
 
     if (!unrestricted) {
@@ -885,6 +901,26 @@ private fun SettingSwitch(
       Text(text = description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Switch(checked = checked, onCheckedChange = null)
+  }
+}
+
+/** Changes the alert only when the drag ends, so dragging doesn't write preferences on every step. */
+@Composable
+private fun TempAlertSlider(celsius: Int, onChange: (Int) -> Unit) {
+  var dragged by remember(celsius) { mutableStateOf(celsius.toFloat()) }
+  Column(modifier = Modifier.fillMaxWidth()) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+      Text(text = "Alert at", style = MaterialTheme.typography.labelMedium)
+      Text(text = "${dragged.roundToInt()}°C", style = MaterialTheme.typography.labelMedium.tabular(), fontWeight = FontWeight.SemiBold)
+    }
+    Slider(
+      value = dragged,
+      onValueChange = { dragged = it },
+      onValueChangeFinished = { onChange(dragged.roundToInt()) },
+      valueRange = TEMP_ALERT_RANGE_C.first.toFloat()..TEMP_ALERT_RANGE_C.last.toFloat(),
+      steps = TEMP_ALERT_RANGE_C.last - TEMP_ALERT_RANGE_C.first - 1,
+      modifier = Modifier.semantics { contentDescription = "Battery temperature alert" },
+    )
   }
 }
 

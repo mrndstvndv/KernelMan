@@ -20,6 +20,8 @@ class BatteryMonitorPreferences(private val context: Context) {
     val monitoringEnabledKey = booleanPreferencesKey("monitoring_enabled")
     val startOnBootKey = booleanPreferencesKey("start_on_boot")
     val alertsEnabledKey = booleanPreferencesKey("alerts_enabled")
+    val tempAlertEnabledKey = booleanPreferencesKey("temp_alert_enabled")
+    val tempAlertCKey = intPreferencesKey("temp_alert_c")
     val meaningfulChargeDeltaKey = intPreferencesKey("meaningful_charge_delta_pct")
     val retentionDaysKey = intPreferencesKey("retention_days")
   }
@@ -35,6 +37,8 @@ class BatteryMonitorPreferences(private val context: Context) {
           monitoringEnabled = stored[monitoringEnabledKey] ?: false,
           startOnBoot = stored[startOnBootKey] ?: true,
           alertsEnabled = stored[alertsEnabledKey] ?: false,
+          tempAlertEnabled = stored[tempAlertEnabledKey] ?: true,
+          tempAlertC = (stored[tempAlertCKey] ?: DEFAULT_TEMP_ALERT_C).coerceIn(TEMP_ALERT_RANGE_C),
           meaningfulChargeDeltaPct = (stored[meaningfulChargeDeltaKey] ?: DEFAULT_MEANINGFUL_CHARGE_DELTA_PCT).coerceIn(5, 50),
           retentionDays = (stored[retentionDaysKey] ?: 0).coerceAtLeast(0),
         )
@@ -50,6 +54,14 @@ class BatteryMonitorPreferences(private val context: Context) {
 
   suspend fun setAlertsEnabled(enabled: Boolean) {
     context.batteryMonitorDataStore.edit { it[alertsEnabledKey] = enabled }
+  }
+
+  suspend fun setTempAlertEnabled(enabled: Boolean) {
+    context.batteryMonitorDataStore.edit { it[tempAlertEnabledKey] = enabled }
+  }
+
+  suspend fun setTempAlertC(celsius: Int) {
+    context.batteryMonitorDataStore.edit { it[tempAlertCKey] = celsius.coerceIn(TEMP_ALERT_RANGE_C) }
   }
 
   suspend fun setMeaningfulChargeDeltaPct(deltaPct: Int) {
