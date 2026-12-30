@@ -47,6 +47,7 @@ import com.example.kernelman.powerhint.TouchBoostConfig
 import com.example.kernelman.powerhint.TouchBoostPreset
 import com.example.kernelman.profile.CpuProfile
 import com.example.kernelman.profile.GpuProfilePolicy
+import com.example.kernelman.profile.ProfileLiveStatus
 import com.example.kernelman.profile.findProfileCompatibilityIssue
 import com.example.kernelman.ui.screen.ProfileAction
 import com.example.kernelman.ui.screen.ProfileDialogState
@@ -130,6 +131,7 @@ fun ProfilesSheet(
 fun ProfileCard(
   profile: CpuProfile,
   isLastApplied: Boolean,
+  liveStatus: ProfileLiveStatus? = null,
   compatibilityIssue: String?,
   isApplying: Boolean,
   isBusy: Boolean,
@@ -173,11 +175,26 @@ fun ProfileCard(
           modifier = Modifier.weight(1f, fill = false),
         )
         if (isLastApplied) {
-          StatusPill(
-            text = "Active",
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-          )
+          when (liveStatus) {
+            ProfileLiveStatus.THROTTLED ->
+              StatusPill(
+                text = "Throttled",
+                containerColor = StatusTones.amber.container,
+                contentColor = StatusTones.amber.content,
+              )
+            ProfileLiveStatus.OVERRIDDEN ->
+              StatusPill(
+                text = "Overridden",
+                containerColor = StatusTones.error.container,
+                contentColor = StatusTones.error.content,
+              )
+            ProfileLiveStatus.IN_EFFECT, null ->
+              StatusPill(
+                text = "Active",
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+          }
         }
       }
 
@@ -217,6 +234,20 @@ fun ProfileCard(
           )
         }
       }
+    }
+
+    val liveNote =
+      when (liveStatus) {
+        ProfileLiveStatus.THROTTLED -> "The phone is running below these caps right now, usually because it's warm."
+        ProfileLiveStatus.OVERRIDDEN -> "Something raised the CPU caps above this profile. Reapply to restore them."
+        ProfileLiveStatus.IN_EFFECT, null -> null
+      }
+    if (liveNote != null) {
+      Text(
+        text = liveNote,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
 
     if (compatibilityIssue != null) {

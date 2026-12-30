@@ -75,6 +75,7 @@ data class CpuScreenState(
   val cpuPolicies: List<CpuPolicy> = emptyList(),
   val cpuSupportMessage: String? = null,
   val currentCpuFreqsKhz: Map<String, Long?> = emptyMap(),
+  val liveMaxFreqsKhz: Map<String, Long> = emptyMap(),
   val cpuDrafts: Map<String, CpuPolicyDraft> = emptyMap(),
   val savingCpuPolicyName: String? = null,
   val gpuPolicies: List<GpuPolicy> = emptyList(),
@@ -102,6 +103,7 @@ class CpuViewModel(application: Application) : AndroidViewModel(application) {
   private companion object {
     const val tag = "CpuViewModel"
     const val refreshIntervalMs = 1000L
+    const val liveCapsIntervalMs = 5000L
   }
 
   private val profileRepository = CpuProfileRepository(application.applicationContext)
@@ -142,6 +144,13 @@ class CpuViewModel(application: Application) : AndroidViewModel(application) {
     } else {
       frequencyPollingJob?.cancel()
       frequencyPollingJob = null
+    }
+  }
+
+  suspend fun watchLiveCaps() {
+    while (true) {
+      if (uiState.value.profileActionInFlight == null) refreshLiveCaps()
+      delay(liveCapsIntervalMs)
     }
   }
 
@@ -438,6 +447,7 @@ class CpuViewModel(application: Application) : AndroidViewModel(application) {
           )
         }
         refreshPolicies()
+        refreshLiveCaps()
         mutableSnackbarMessages.emit("${profile.name} applied")
       } catch (throwable: Throwable) {
         handleProfileFailure(throwable)
@@ -567,6 +577,18 @@ class CpuViewModel(application: Application) : AndroidViewModel(application) {
         currentGpuFreqsHz = state.currentGpuFreqsHz + gpuResult.getOrElse { emptyMap() },
         errorMessage = errorMessage.ifBlank { null },
       )
+    }
+  }
+
+  private suspend fun refreshLiveCaps() {
+    try {
+      val maxFreqs = CpuPolicyApi.readMaxFreqs()
+      mutableUiState.update { it.copy(liveMaxFreqsKhz = maxFreqs) }
+    } catch (cancellation: CancellationException) {
+      throw cancellation
+    } catch (throwable: Throwable) {
+      Log.w(tag, "refreshLiveCaps() failed", throwable)
+      mutableUiState.update { it.copy(liveMaxFreqsKhz = emptyMap()) }
     }
   }
 

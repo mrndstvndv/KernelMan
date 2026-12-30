@@ -4,6 +4,9 @@ import android.util.Log
 
 private const val CpuFreqRoot = "/sys/devices/system/cpu/cpufreq"
 
+/** Qualcomm's own frequency limit. The kernel uses the lower of this and `scaling_max_freq`. */
+private const val CpuCeilingNode = "/sys/kernel/msm_performance/parameters/cpu_max_freq"
+
 data class CpuPolicy(
   val name: String,
   val cpuInfoMinFreqKhz: Long,
@@ -118,6 +121,8 @@ object CpuPolicyApi {
     try {
       Log.d(tag, "applyPolicy() policy=${policy.name} min=$minFreqKhz max=$maxFreqKhz governor=$governor")
       validate(policy, minFreqKhz, maxFreqKhz, governor)
+      // First, so a ceiling left by an earlier, slower profile can't hold back the new limits.
+      applyCeiling(policy, maxFreqKhz)
       applyFrequencies(policy, minFreqKhz, maxFreqKhz)
       applyGovernor(policy, governor)
     } catch (exception: CpuException) {
@@ -128,6 +133,33 @@ object CpuPolicyApi {
       throw CpuException(CpuError.Unknown(throwable), throwable)
     }
   }
+
+  /**
+   * Keeps the max in place when a vendor thermal service rewrites `scaling_max_freq`, which Xiaomi's does at every
+   * temperature step. That service can still go lower. Phones without the node just keep the plain limit.
+   */
+  private suspend fun applyCeiling(policy: CpuPolicy, maxFreqKhz: Long) {
+    val value = ceilingValue(policy.relatedCpus, maxFreqKhz) ?: return
+    val result = RootShell.run("if [ -f $CpuCeilingNode ]; then echo \"$value\" > $CpuCeilingNode; fi")
+    if (result.exitCode != 0) Log.w(tag, "applyCeiling() failed policy=${policy.name} stderr=${result.stderr}")
+  }
+
+  internal fun ceilingValue(cpus: List<Int>, maxFreqKhz: Long): String? =
+    cpus.takeIf(List<Int>::isNotEmpty)?.joinToString(" ") { cpu -> "$cpu:$maxFreqKhz" }
+
+  /** The max each policy is really held to right now, in one cheap read. */
+  suspend fun readMaxFreqs(): Map<String, Long> {
+    val result =
+      RootShell.run("for p in $CpuFreqRoot/policy*; do echo \"\${p##*/} \$(cat \$p/scaling_max_freq)\"; done", logOutput = false)
+    if (result.exitCode != 0) throw CpuException(CpuError.RootCommandFailed(result.command, result.exitCode, result.stderr))
+    return parseMaxFreqs(result.stdout)
+  }
+
+  internal fun parseMaxFreqs(output: String): Map<String, Long> =
+    output
+      .lineSequence()
+      .mapNotNull { line -> line.trim().split(' ').takeIf { it.size == 2 }?.let { (name, khz) -> khz.toLongOrNull()?.let { name to it } } }
+      .toMap()
 
   private suspend fun applyFrequencies(policy: CpuPolicy, minFreqKhz: Long, maxFreqKhz: Long) {
     val minChanged = minFreqKhz != policy.scalingMinFreqKhz

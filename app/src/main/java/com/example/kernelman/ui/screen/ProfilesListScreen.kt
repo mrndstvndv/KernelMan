@@ -38,9 +38,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.kernelman.profile.findProfileCompatibilityIssue
+import com.example.kernelman.profile.profileLiveStatus
 import com.example.kernelman.ui.component.ErrorCard
 import com.example.kernelman.ui.component.KernelCard
 import com.example.kernelman.ui.component.KernelIcons
@@ -62,6 +66,13 @@ fun ProfilesListScreen(
   LaunchedEffect(viewModel) {
     viewModel.snackbarMessages.collect { message ->
       snackbarHostState.showSnackbar(message)
+    }
+  }
+
+  val lifecycleOwner = LocalLifecycleOwner.current
+  LaunchedEffect(viewModel, lifecycleOwner) {
+    lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      viewModel.watchLiveCaps()
     }
   }
 
@@ -186,6 +197,7 @@ internal fun ProfilesListScreen(
             ProfileCard(
               profile = profile,
               isLastApplied = profile.id == state.lastAppliedProfileId,
+              liveStatus = if (profile.id == state.lastAppliedProfileId) profileLiveStatus(profile, state.liveMaxFreqsKhz) else null,
               compatibilityIssue = compatibilityIssue,
               isApplying =
                 state.profileActionInFlight is ProfileAction.Applying &&
